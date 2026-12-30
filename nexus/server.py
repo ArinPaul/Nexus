@@ -14,9 +14,10 @@ import grpc
 
 from nexus import api_pb2 as pb
 from nexus import api_pb2_grpc as rpc
-from nexus import transport
+from nexus import metrics, transport
 from nexus.index import Index, order, prepare
 from nexus.model import Model
+from nexus.vectors import MiniLM
 
 
 def validate(ctx, request):
@@ -39,20 +40,29 @@ def validate(ctx, request):
 
 
 class Shard(rpc.PartitionServicer):
-    def __init__(self, database, corpus):
+    def __init__(self, database, corpus, model_dir=None, ann=False):
         self.lock = threading.Lock()
-        self.index = Index(Model(corpus))
+        self.index = Index(MiniLM(model_dir) if model_dir else Model(corpus), ann)
         self.db = sqlite3.connect(database, check_same_thread=False)
+        if (
+            type(self) is Shard
+            and self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='watermark'"
+            ).fetchone()
+        ):
+            self.db.close()
+            raise ValueError("managed database requires --replica")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, body TEXT NOT NULL)"
         )
         for key, body in self.db.execute("SELECT id, body FROM docs"):
-            self.index.put(key, prepare(body))
+            self.index.put(key, prepare(body), body)
 
     def Put(self, doc, ctx):
         counts = validate(ctx, doc)
+        vector = self.index.embed(counts, doc.text)
         with self.lock:
             try:
                 with self.db:
@@ -62,20 +72,26 @@ class Shard(rpc.PartitionServicer):
             except sqlite3.Error:
                 logging.getLogger(__name__).exception("write failed")
                 ctx.abort(grpc.StatusCode.INTERNAL, "storage failure")
-            self.index.put(doc.id, counts)
+            self.index.put(doc.id, counts, vector=vector)
         return pb.Ack()
+
+    def check_read(self, ctx):
+        """Standalone shards do not require a replication position."""
 
     def Describe(self, q, ctx):
         with self.lock:
+            self.check_read(ctx)
             return self.index.stats(q.text)
 
     def Rank(self, plan, ctx):
         validate(ctx, plan.query)
         with self.lock:
+            self.check_read(ctx)
             return pb.Results(hits=self.index.rank(plan.query, plan.stats))
 
     def Prefix(self, q, ctx):
         with self.lock:
+            self.check_read(ctx)
             return pb.Words(terms=self.index.trie.suggest(q.text.casefold(), q.k))
 
     def close(self):
@@ -140,6 +156,7 @@ class Coordinator(rpc.SearchServicer):
                 for term, df in part.df.items():
                     stats.df[term] += df
             if start != self.epoch:
+                metrics.RETRIES.inc()
                 continue
             # A write could populate an empty index before Rank.
             if not stats.count:
@@ -166,13 +183,14 @@ class Coordinator(rpc.SearchServicer):
             channel.close()
 
 
-def serve(service, address, tls_dir=None):
+def serve(service, address, tls_dir=None, qps=0, writers=()):
     server = grpc.server(
         ThreadPoolExecutor(max_workers=16),
+        interceptors=[metrics.Monitor(qps, writers)],
         maximum_concurrent_rpcs=64,
         options=[("grpc.so_reuseport", 0)],
     )
-    if isinstance(service, Shard):
+    if isinstance(service, rpc.PartitionServicer):
         rpc.add_PartitionServicer_to_server(service, server)
     else:
         rpc.add_SearchServicer_to_server(service, server)
@@ -189,27 +207,65 @@ def main():
     parser.add_argument(
         "--shard-tls-dir", help="coordinator identity for outbound RPCs"
     )
+    parser.add_argument("--model-dir")
+    parser.add_argument("--ann", action="store_true")
+    parser.add_argument("--metrics", help="private Prometheus bind address")
+    parser.add_argument("--qps", type=int, default=0)
+    parser.add_argument("--writer-cn", action="append", default=[])
+    parser.add_argument("--journal")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--db")
+    mode.add_argument("--replica")
+    mode.add_argument("--topology")
     mode.add_argument("--shards", nargs="+")
     args = parser.parse_args()
-    if args.db and args.shard_tls_dir is not None:
+    coordinator = args.shards or args.topology
+    if args.qps < 0 or (args.writer_cn and (not coordinator or not args.tls_dir)):
+        parser.error(
+            "qps must be nonnegative and writer identities require coordinator TLS"
+        )
+    if not coordinator and args.shard_tls_dir is not None:
         parser.error("--shard-tls-dir applies only to the coordinator")
-    if args.shards and (args.tls_dir is None) != (args.shard_tls_dir is None):
+    if coordinator and (args.tls_dir is None) != (args.shard_tls_dir is None):
         parser.error("provide both TLS directories or neither for the coordinator")
-    service = (
-        Shard(args.db, args.corpus)
-        if args.db
-        else Coordinator(args.shards, args.shard_tls_dir)
-    )
-    server, port = serve(service, args.listen, args.tls_dir)
-    print(type(service).__name__, "listening on", port, flush=True)
+    if bool(args.journal) != bool(args.topology):
+        parser.error("provide --journal with --topology")
+    if args.topology:
+        from nexus.managed import Managed
+
+        service = Managed(args.journal, args.topology, args.shard_tls_dir)
+    elif args.shards:
+        service = Coordinator(args.shards, args.shard_tls_dir)
+    else:
+        from nexus.replica import Replica
+
+        factory = Replica if args.replica else Shard
+        service = factory(
+            args.replica or args.db, args.corpus, args.model_dir, args.ann
+        )
+    if args.metrics:
+        metrics.expose(args.metrics)
+    server, port = serve(service, args.listen, args.tls_dir, args.qps, args.writer_cn)
     stop = threading.Event()
+    reload_event = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    stop.wait()
-    server.stop(4).wait()
-    service.close()
+    if args.topology:
+        signal.signal(signal.SIGHUP, lambda *_: reload_event.set())
+    print(type(service).__name__, "listening on", port, flush=True)
+    try:
+        while not stop.wait(0.1):
+            if args.topology:
+                if reload_event.is_set():
+                    reload_event.clear()
+                    try:
+                        service.reload()
+                    except (ValueError, KeyError, TypeError, OSError):
+                        logging.getLogger(__name__).exception("rejected topology")
+                service.tick()
+    finally:
+        server.stop(4).wait()
+        service.close()
 
 
 if __name__ == "__main__":

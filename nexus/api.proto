@@ -38,8 +38,21 @@ message Plan {
   Stats stats = 2;
 }
 service Partition {
+  rpc Apply(Batch) returns (Progress);
   rpc Put(Document) returns (Ack);
   rpc Describe(Query) returns (Stats);
   rpc Rank(Plan) returns (Results);
   rpc Prefix(Query) returns (Words);
+}
+
+// A managed replica commits a filtered batch and its watermark together.
+message Batch {
+  string stream = 1;
+  uint64 previous = 2;
+  uint64 position = 3;
+  repeated Document docs = 4;
+}
+message Progress {
+  uint64 position = 1;
+  string model = 2;
 }
