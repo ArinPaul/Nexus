@@ -11,7 +11,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: make setup
+      - run: .venv/bin/python -m pip install -r requirements-vector.txt
+      - run: .venv/bin/python -m nexus.vectors
       - run: make check
+      - run: docker compose -f compose.managed.yaml --profile monitoring config --quiet
       - run: docker compose config --quiet
       - run: docker build -t nexus-search:local .
       - run: docker compose up -d --no-build --wait --wait-timeout 60
