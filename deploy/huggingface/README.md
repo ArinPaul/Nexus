@@ -14,4 +14,4 @@ Explore distributed hybrid search, prefix completion, replica health, and live l
 
 [Source and architecture](https://github.com/ArinPaul/Nexus) · [Python license](https://docs.python.org/3/license.html)
 
-The free CPU demo runs one gateway and four replicas on a single host. The historical benchmark cards describe separate experiments.
+The Docker demo runs one gateway and four replicas on a single host. The historical benchmark cards describe separate experiments.

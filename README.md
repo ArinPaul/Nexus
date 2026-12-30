@@ -1,5 +1,7 @@
 # Nexus
 
+[**Live demo**](https://arinpaul56-nexus-search.static.hf.space/#search) · [Architecture](docs/architecture.md) · [Benchmarks](docs/benchmarking.md)
+
 Nexus is a distributed search engine written in Python. It combines BM25 over an inverted index, vector similarity, and trie autocomplete behind a gRPC API. Shards share collection statistics so a term gets the same rarity weight everywhere.
 
 In a [recorded local run](benchmarks/replicated-load.json) with 100,000 synthetic documents and 24 clients, Nexus handled **1,829 mixed operations/s** with **22.35 ms p95 lexical search latency**. The run used plaintext loopback connections. See [benchmark conditions](docs/benchmarking.md) before comparing systems.
@@ -19,7 +21,7 @@ flowchart LR
 
 ## Public demo build
 
-The [Hugging Face Spaces deployment](docs/spaces.md) runs MiniLM and FAISS over 2,048 documents. Visitors can compare ranking methods, preview a single-document index, inspect live replica lag, and step through a recorded failover. Use `make space-image` to build the visitor interface locally.
+The [free Static Space](docs/spaces.md) runs BM25, trie autocomplete, and hybrid search over 2,048 documents in your browser. It uses precomputed MiniLM vectors and displays browser timings alongside a recorded gRPC cluster snapshot and failover exercise. Try `automobile` at weights 0 and 0.6. Use the local dashboard below for live replica operations and FAISS.
 
 ## Interactive dashboard
 

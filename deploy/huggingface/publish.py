@@ -1,4 +1,4 @@
-"""Publish the Nexus allowlist to a new free Space or update a known Nexus Space."""
+"""Publish the Nexus allowlist to a Docker Space (may require PRO) or update a known Nexus Space."""
 
 import argparse
 import json
@@ -33,7 +33,7 @@ def publish(update=None):
                 h and h != SpaceHardware.CPU_BASIC
                 for h in (runtime.hardware, runtime.requested_hardware)
             ):
-                raise RuntimeError("Only free CPU Basic Spaces are supported")
+                raise RuntimeError("Only CPU Basic Spaces are supported")
         else:
             api.create_repo(
                 repo,

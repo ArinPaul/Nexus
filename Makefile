@@ -12,8 +12,8 @@ test: proto
 	$(PY) -m pytest -q
 
 check: test
-	.venv/bin/ruff check nexus tests benchmarks dashboard deploy/huggingface --extend-exclude 'api_pb2*.py'
-	.venv/bin/ruff format --check nexus tests benchmarks dashboard deploy/huggingface --extend-exclude 'api_pb2*.py'
+	.venv/bin/ruff check nexus tests benchmarks dashboard deploy/huggingface deploy/static --extend-exclude 'api_pb2*.py'
+	.venv/bin/ruff format --check nexus tests benchmarks dashboard deploy/huggingface deploy/static --extend-exclude 'api_pb2*.py'
 
 .PHONY: dashboard
 dashboard: proto
@@ -25,5 +25,12 @@ space-image:
 	$(PY) deploy/huggingface/package.py "$$tmp/space"; \
 	docker build -t nexus-search:space "$$tmp/space"
 
+HF_SPACE ?= ArinPaul56/nexus-search
+.PHONY: space-export
+space-export:
+	mkdir -p data
+	docker run --rm -i --network none nexus-search:space python - < deploy/static/export.py > data/space-export.json.tmp
+	mv data/space-export.json.tmp data/space-export.json
+
 space-publish:
-	$(PY) -m deploy.huggingface.publish
+	$(PY) -m deploy.static.publish --space "$(HF_SPACE)"

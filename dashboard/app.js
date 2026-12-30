@@ -1,3 +1,5 @@
+const browserDemo = window.nexusBrowser;
+let browserData;
 const $ = (s) => document.querySelector(s);
 const esc = (v) =>
   String(v).replace(
@@ -33,7 +35,7 @@ let state,
   timer,
   prefixTimer,
   benchmarks,
-  filter = "All RPCs",
+  filter = "All methods",
   busy = false;
 function toast(msg) {
   clearTimeout(timer);
@@ -42,6 +44,7 @@ function toast(msg) {
   timer = setTimeout(() => ($("#toast").hidden = true), 4000);
 }
 async function api(op, body = {}) {
+  if (browserDemo) return browserDemo.api(op, body);
   const r = await fetch("/api/" + op, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -75,7 +78,7 @@ function chart() {
   const svg = $(".plot");
   if (!svg) return;
   const rows = state.calls
-    .filter((c) => filter === "All RPCs" || c.method === filter)
+    .filter((c) => filter === "All methods" || c.method === filter)
     .slice(-48);
   if (!rows.length) {
     svg.replaceChildren();
@@ -128,21 +131,23 @@ function overview() {
     rows = s.calls.slice(-48);
   return (
     heading(
-      "Cluster overview",
-      s.public
-        ? "Distributed search · MiniLM + BM25 · Shared demo on one CPU host"
-        : "Live performance and shard health for your local search cluster.",
+      browserDemo ? "Search overview" : "Cluster overview",
+      browserDemo
+        ? "BM25 + MiniLM vectors · Live browser timings and recorded cluster health"
+        : s.public
+          ? "Distributed search · MiniLM + BM25 · Shared demo on one CPU host"
+          : "Live performance and shard health for your local search cluster.",
       workload(),
     ) +
     `<div class="stats">
  ${stat(0, "Documents", "Indexed documents", s.docs.length, groups().length + " shards · 2 copies each")}
- ${stat(1, "pulse", "Total requests", s.total.toLocaleString(), "Since cluster startup")}
+ ${stat(1, "pulse", "Total requests", s.total.toLocaleString(), browserDemo ? "This browser session" : "Since cluster startup")}
  ${stat(2, "clock", "P95 latency", percentile(rows, 0.95) + " <span>ms</span>", "Last 48 requests")}
  ${stat(3, "check", "Success rate", ((1 - s.errors / s.total) * 100).toFixed(1) + "<span>%</span>", s.errors + " failed requests")}
  </div>
  <section class="grid graphs"><div class="card"><div class="row"><div><h2>Request latency</h2><small id="chartNote"></small></div>
- <select id="filter" aria-label="RPC method">${["All RPCs", "Find", "Suggest", "Upsert"].map((f) => `<option ${filter === f ? "selected" : ""}>${f}</option>`).join("")}</select></div>
- <svg class="plot" role="img" aria-label="RPC latency in milliseconds"></svg></div>
+ <select id="filter" aria-label="Method">${["All methods", "Find", "Suggest", ...(browserDemo ? [] : ["Upsert"])].map((f) => `<option ${filter === f ? "selected" : ""}>${f}</option>`).join("")}</select></div>
+ <svg class="plot" role="img" aria-label="Request latency in milliseconds"></svg></div>
  <div class="card"><div class="row"><h2>Shard distribution</h2><a class="small" href="#cluster">View cluster ↗</a></div><small>Unique documents by owner</small>${ring()}</div></section>
  <section class="grid"><div class="card"><div class="row"><h2>Recent requests</h2><a href="#search">Try search →</a></div>
  ${table(
@@ -155,7 +160,7 @@ function overview() {
          `<tr><td>${r.time}</td><td><span class="tag ${r.method}">${r.method}</span></td><td class="clip">${esc(r.query)}</td><td>${pill(r.status === "OK", r.status)}</td><td>${r.ms.toFixed(2)} ms</td></tr>`,
      ),
  )}</div>
- <div class="card"><div class="row"><h2>Replica health</h2><span class="small">${s.replicas.filter(healthy).length} / ${s.replicas.length} online</span></div>
+ <div class="card"><div class="row"><h2>Replica health ${browserDemo ? '<span class="tag">Recorded</span>' : ""}</h2><span class="small">${s.replicas.filter(healthy).length} / ${s.replicas.length} online</span></div>
  ${s.replicas.map((r) => `<div class="row line"><div class="inline">${icon("db")} ${r.group}-0${r.slot}</div>${pill(healthy(r), !r.online ? "Stopped" : r.current ? "Healthy" : "Syncing")}</div>`).join("")}
  </div></section>`
   );
@@ -175,7 +180,7 @@ function search() {
  <label for="weight">Semantic weight · <output id="weightLabel">0.60</output></label><input id="weight" type="range" min="0" max="1" step=".05" value=".6">
  <div class="row"><small>BM25 only</small><small>Semantic only</small></div>
  <label for="k">Maximum results</label><input id="k" type="number" min="1" max="${state.public ? 20 : 100}" value="5" required form="search">
- <div class="line"><h3>How scoring works</h3><p>Weight 0 uses raw BM25. Hybrid queries blend bounded BM25 with positive cosine similarity. Weight 1 uses only cosine.</p></div>
+ <div class="line"><h3>How scoring works</h3><p>Weight 0 uses raw BM25. Hybrid queries blend bounded BM25 with positive cosine similarity. Weight 1 uses only cosine.</p>${browserDemo ? "<p>This browser uses precomputed MiniLM vectors for the sample queries. Other queries average available term vectors. Unknown terms contribute only to BM25.</p>" : ""}</div>
  <p>Change the controls and press Search to rerank.</p></div></div>`
   );
 }
@@ -207,7 +212,7 @@ function publicDocuments() {
     ) +
     `<div class="grid collection"><div class="card"><div class="row"><h2>Documents ${start + 1}–${start + list.length} of ${state.docs.length}</h2><div class="inline">${docPage ? button("prev", "Previous") : ""}${start + 12 < state.docs.length ? button("next", "Next") : ""}</div></div>
  ${list.map((d) => `<div class="line result"><h3>${esc(d.id)} <span class="tag">${d.group}</span></h3><p>${esc(d.text)}</p></div>`).join("")}</div>
- <form class="card" id="preview" style="align-self:start"><h2>Index a sample</h2><p>Test one document in a private, single-request index. The shared collection stays unchanged. Use sample text only.</p>
+ <form class="card" id="preview" style="align-self:start"><h2>Index a sample</h2><p>${browserDemo ? "Score a sample in this tab using term vectors and BM25. Your text stays in the browser." : "Test one document in a private, single-request index. The shared collection stays unchanged. Use sample text only."}</p>
  <label for="sample">Document</label><textarea id="sample" rows="4" maxlength="1500" required>Repair a bicycle puncture by replacing the inner tube.</textarea>
  <label for="probe">Query</label><input id="probe" required maxlength="128" value="flat tire">
  <button class="primary space">Index and score</button><p id="preview-score" role="status"></p>
@@ -241,10 +246,16 @@ function cluster() {
     `<div class="line"><h3>${title}</h3><p>${desc}</p><div class="space">${button(op, label)}</div></div>`;
   return (
     heading(
-      s.public ? "Cluster health" : "Cluster controls",
-      (s.public
-        ? "Live replicas · mTLS over loopback · generation "
-        : "Disposable sandbox · mTLS on all gRPC connections · generation ") +
+      browserDemo
+        ? "Cluster snapshot"
+        : s.public
+          ? "Cluster health"
+          : "Cluster controls",
+      (browserDemo
+        ? "Recorded on a single-host Nexus cluster · mTLS · generation "
+        : s.public
+          ? "Live replicas · mTLS over loopback · generation "
+          : "Disposable sandbox · mTLS on all gRPC connections · generation ") +
         s.generation,
       workload(),
     ) +
@@ -252,7 +263,7 @@ function cluster() {
  ${stat(1, "Cluster", "Failovers", s.counters.failovers, "Secondary read attempts")}
  ${stat(2, "pulse", "Search retries", s.counters.retries, "Concurrent changes")}
  ${stat(3, "check", "Cutovers", s.counters.cutovers, "Completed migrations")}</div>
- <div class="grid"><div class="card"><h2>Replica groups</h2><p>${s.public ? "Current positions and lag on the shared search cluster. The exercise uses an isolated recording." : "Stop the first replica and run a workload. Secondary reads increment failovers. Restart to replay missed writes."}</p>
+ <div class="grid"><div class="card"><h2>Replica groups</h2><p>${browserDemo ? "Recorded after indexing the catalog in Docker. Running a browser workload does not change this snapshot." : s.public ? "Current positions and lag on the shared search cluster. The exercise uses an isolated recording." : "Stop the first replica and run a workload. Secondary reads increment failovers. Restart to replay missed writes."}</p>
  ${groups()
    .map((g) => {
      const nodes = s.replicas.filter((r) => r.group === g);
@@ -278,9 +289,9 @@ function bench() {
       "Recorded loopback measurements and a separate live workload.",
       workload(),
     ) +
-    `<div class="card"><div class="row"><h2>Latest session workload</h2>${pill(true, "Live session")}</div>
- <div class="value">${state.rate.toFixed(1)} <span>RPC/s</span></div>
- <p>48 sequential calls · 38 Find and 10 Suggest · ${state.model} · mTLS. Runs once on startup and when you select Run workload.</p></div>
+    `<div class="card"><div class="row"><h2>${browserDemo ? "Browser workload" : "Latest session workload"}</h2>${pill(true, "Live session")}</div>
+ <div class="value">${state.rate.toFixed(1)} <span>${browserDemo ? "operations/s" : "RPC/s"}</span></div>
+ <p>48 sequential calls · 38 Find and 10 Suggest · ${state.model} · ${browserDemo ? "in this tab" : "mTLS"}. Runs once on startup and when you select Run workload.</p></div>
  <div class="grid equal space"><div class="card"><h2>Replicated load <span class="tag">Recorded</span></h2>
  <p>${b.documents.toLocaleString()} documents · ${b.requests.toLocaleString()} requests · ${b.clients} clients</p>
  <div class="value">${b.successful_per_s} <span>operations/s</span></div><p>Plaintext local RPCs · lexical queries · latency in ms</p>
@@ -322,15 +333,19 @@ async function refresh(force = false) {
   const data = await api("state");
   if (data.public) {
     if (!catalog) {
-      const responses = await Promise.all(
-        ["/catalog", "/trace"].map((path) => fetch(path).then((r) => r.json())),
-      );
+      const responses = browserDemo
+        ? [browserData.catalog, browserData.trace]
+        : await Promise.all(
+            ["/catalog", "/trace"].map((path) =>
+              fetch(path).then((r) => r.json()),
+            ),
+          );
       [catalog, trace] = responses;
       $("footer a").href = "https://github.com/ArinPaul/Nexus";
       $("footer a").textContent = "Source on GitHub ↗";
       $("footer").insertAdjacentHTML(
         "beforeend",
-        '<a href="/python-license" target="_blank" rel="noopener">Python license ↗</a>',
+        `<a href="${browserDemo ? "./python-license.txt" : "/python-license"}" target="_blank" rel="noopener">Python license ↗</a>`,
       );
     }
     data.docs = catalog;
@@ -340,10 +355,15 @@ async function refresh(force = false) {
     state.total !== data.total ||
     JSON.stringify(state.replicas) !== JSON.stringify(data.replicas);
   state = data;
-  $("#live").textContent = state.ready ? "Live" : "Syncing";
+  $("#live").textContent = browserDemo
+    ? "Browser demo"
+    : state.ready
+      ? "Live"
+      : "Syncing";
   $("#live").className = state.ready ? "" : "off";
-  $("#env").textContent =
-    `${state.public ? "Public demo" : "Local demo"} · ${state.model} · mTLS · ${state.public ? "Query history hidden" : "Temporary data"}`;
+  $("#env").textContent = browserDemo
+    ? "In-browser search · Recorded gRPC cluster · No server-side queries"
+    : `${state.public ? "Public demo" : "Local demo"} · ${state.model} · mTLS · ${state.public ? "Query history hidden" : "Temporary data"}`;
   if (
     force ||
     (changed &&
@@ -495,8 +515,12 @@ window.addEventListener("hashchange", () =>
 );
 async function init() {
   try {
-    benchmarks = await (await fetch("/benchmarks")).json();
+    if (browserDemo) browserData = await browserDemo.init();
+    benchmarks = browserDemo
+      ? browserData.benchmarks
+      : await (await fetch("/benchmarks")).json();
     await go();
+    if (browserDemo) return;
     setInterval(() => {
       if (!busy && !document.hidden)
         refresh().catch(() => {
