@@ -1,0 +1,203 @@
+"""Run a persistent partition or a stateless search coordinator."""
+
+import argparse
+import hashlib
+import heapq
+import logging
+import signal
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
+
+import grpc
+
+from nexus import api_pb2 as pb
+from nexus import api_pb2_grpc as rpc
+from nexus.index import Index, order, prepare
+from nexus.model import Model
+
+
+def validate(ctx, request):
+    if isinstance(request, pb.Document):
+        if not request.id.strip() or len(request.id) > 128 or len(request.text) > 65536:
+            ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "invalid ID or document size")
+    elif not (
+        1 <= request.k <= 100
+        and 0 <= request.semantic_weight <= 1
+        and len(request.text) <= 512
+    ):
+        ctx.abort(
+            grpc.StatusCode.INVALID_ARGUMENT,
+            "check k, semantic weight and query length",
+        )
+    try:
+        return prepare(request.text)
+    except ValueError as exc:
+        ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+
+
+class Shard(rpc.PartitionServicer):
+    def __init__(self, database, corpus):
+        self.lock = threading.Lock()
+        self.index = Index(Model(corpus))
+        self.db = sqlite3.connect(database, check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS docs(id TEXT PRIMARY KEY, body TEXT NOT NULL)"
+        )
+        for key, body in self.db.execute("SELECT id, body FROM docs"):
+            self.index.put(key, prepare(body))
+
+    def Put(self, doc, ctx):
+        counts = validate(ctx, doc)
+        with self.lock:
+            try:
+                with self.db:
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO docs VALUES (?,?)", (doc.id, doc.text)
+                    )
+            except sqlite3.Error:
+                logging.getLogger(__name__).exception("write failed")
+                ctx.abort(grpc.StatusCode.INTERNAL, "storage failure")
+            self.index.put(doc.id, counts)
+        return pb.Ack()
+
+    def Describe(self, q, ctx):
+        with self.lock:
+            return self.index.stats(q.text)
+
+    def Rank(self, plan, ctx):
+        validate(ctx, plan.query)
+        with self.lock:
+            return pb.Results(hits=self.index.rank(plan.query, plan.stats))
+
+    def Prefix(self, q, ctx):
+        with self.lock:
+            return pb.Words(terms=self.index.trie.suggest(q.text.casefold(), q.k))
+
+    def close(self):
+        self.db.close()
+
+
+def route(key, size):
+    return (
+        int.from_bytes(hashlib.blake2b(key.encode(), digest_size=8).digest(), "big")
+        % size
+    )
+
+
+class Coordinator(rpc.SearchServicer):
+    def __init__(self, targets):
+        if len(set(targets)) != len(targets):
+            raise ValueError("duplicate shard address")
+        self.channels = [grpc.insecure_channel(t) for t in targets]
+        self.shards = [rpc.PartitionStub(ch) for ch in self.channels]
+        self.pool = ThreadPoolExecutor(max_workers=32)
+        self.write_lock = threading.Lock()
+        self.epoch = 0
+
+    def call(self, ctx, method, req, end, shards=None):
+        def invoke(shard):
+            remaining = min(ctx.time_remaining(), end - monotonic())
+            if remaining <= 0:
+                raise TimeoutError
+            return getattr(shard, method)(req, timeout=remaining)
+
+        try:
+            return list(self.pool.map(invoke, shards or self.shards))
+        except TimeoutError:
+            ctx.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "query budget exhausted")
+        except grpc.RpcError as exc:
+            ctx.abort(exc.code(), "partition " + method + " failed")
+
+    def Upsert(self, doc, ctx):
+        validate(ctx, doc)
+        target = self.shards[route(doc.id, len(self.shards))]
+        end = monotonic() + 3
+        with self.write_lock:
+            self.epoch += 1
+            return self.call(ctx, "Put", doc, end, [target])[0]
+
+    def Find(self, q, ctx):
+        validate(ctx, q)
+        end = monotonic() + 3
+        # Detect writes between the two rounds without serializing reads.
+        for _ in range(3):
+            with self.write_lock:
+                start = self.epoch
+            parts = self.call(ctx, "Describe", q, end)
+            if len({s.model for s in parts}) != 1:
+                ctx.abort(
+                    grpc.StatusCode.FAILED_PRECONDITION, "inconsistent training corpora"
+                )
+            stats = pb.Stats()
+            for part in parts:
+                stats.count += part.count
+                stats.tokens += part.tokens
+                for term, df in part.df.items():
+                    stats.df[term] += df
+            if start != self.epoch:
+                continue
+            # A write could populate an empty index before Rank.
+            if not stats.count:
+                return pb.Results()
+            groups = self.call(ctx, "Rank", pb.Plan(query=q, stats=stats), end)
+            if start == self.epoch:
+                return pb.Results(
+                    hits=heapq.nsmallest(
+                        q.k, (h for group in groups for h in group.hits), key=order
+                    )
+                )
+        ctx.abort(grpc.StatusCode.ABORTED, "concurrent updates, retry")
+
+    def Suggest(self, q, ctx):
+        validate(ctx, q)
+        groups = self.call(ctx, "Prefix", q, monotonic() + 3)
+        return pb.Words(
+            terms=sorted({t for group in groups for t in group.terms})[: q.k]
+        )
+
+    def close(self):
+        self.pool.shutdown()
+        for channel in self.channels:
+            channel.close()
+
+
+def serve(service, address):
+    server = grpc.server(
+        ThreadPoolExecutor(max_workers=16),
+        maximum_concurrent_rpcs=64,
+        options=[("grpc.so_reuseport", 0)],
+    )
+    if isinstance(service, Shard):
+        rpc.add_PartitionServicer_to_server(service, server)
+    else:
+        rpc.add_SearchServicer_to_server(service, server)
+    port = server.add_insecure_port(address)
+    server.start()
+    return server, port
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--listen", required=True)
+    parser.add_argument("--corpus", default="corpus.txt")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--db")
+    mode.add_argument("--shards", nargs="+")
+    args = parser.parse_args()
+    service = Shard(args.db, args.corpus) if args.db else Coordinator(args.shards)
+    server, port = serve(service, args.listen)
+    print(type(service).__name__, "listening on", port, flush=True)
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    stop.wait()
+    server.stop(4).wait()
+    service.close()
+
+
+if __name__ == "__main__":
+    main()

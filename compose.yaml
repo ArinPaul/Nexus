@@ -1,0 +1,27 @@
+x-node: &node
+  image: nexus-search:local
+  build: .
+  restart: on-failure:3
+
+services:
+  first:
+    <<: *node
+    command: ["--db", "/data/index.db"]
+    volumes: ["first:/data"]
+  second:
+    <<: *node
+    command: ["--db", "/data/index.db"]
+    volumes: ["second:/data"]
+  gateway:
+    <<: *node
+    command: ["--shards", "first:50051", "second:50051"]
+    depends_on: [first, second]
+    ports: ["127.0.0.1:50051:50051"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "nexus.client", "find", "probe"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+volumes:
+  first:
+  second:

@@ -1,0 +1,126 @@
+"""One shard's in-memory search structures."""
+
+import heapq
+import math
+from collections import Counter, defaultdict
+
+from nexus import api_pb2 as pb
+from nexus.model import tokenize
+
+
+class Trie:
+    def __init__(self):
+        self.children = {}
+        self.terminal = False
+
+    def add(self, word):
+        node = self
+        for c in word:
+            node = node.children.setdefault(c, Trie())
+        node.terminal = True
+
+    def discard(self, word):
+        node, path = self, []
+        for c in word:
+            path.append((node, c))
+            node = node.children[c]
+        node.terminal = False
+        for parent, c in reversed(path):
+            if node.terminal or node.children:
+                break
+            del parent.children[c]
+            node = parent
+
+    def suggest(self, prefix, k):
+        node = self
+        for c in prefix:
+            if c not in node.children:
+                return []
+            node = node.children[c]
+        stack, words = [(prefix, node)], []
+        while stack and len(words) < k:
+            word, node = stack.pop()
+            if node.terminal:
+                words.append(word)
+            for c in sorted(node.children, reverse=True):
+                stack.append((word + c, node.children[c]))
+        return words
+
+
+def prepare(text):
+    terms = tokenize(text)
+    if not terms or max(map(len, terms)) > 128:
+        raise ValueError("expected words of 1 to 128 characters")
+    return Counter(terms)
+
+
+def order(hit):
+    return (-hit.score, hit.id)
+
+
+class Index:
+    def __init__(self, model):
+        self.model = model
+        self.postings = defaultdict(dict)
+        self.forward = {}
+        self.length = {}
+        self.total = 0
+        self.trie = Trie()
+        self.vectors = {}
+
+    def put(self, key, counts):
+        # Remove old contributions before replacing an existing ID.
+        self.total -= self.length.get(key, 0)
+        for term in self.forward.get(key, ()):
+            posting = self.postings[term]
+            del posting[key]
+            if not posting:
+                del self.postings[term]
+                self.trie.discard(term)
+        self.forward[key] = counts
+        self.length[key] = sum(counts.values())
+        self.total += self.length[key]
+        self.vectors[key] = self.model.encode(counts)
+        for term, tf in counts.items():
+            if term not in self.postings:
+                self.trie.add(term)
+            self.postings[term][key] = tf
+
+    def stats(self, text):
+        return pb.Stats(
+            count=len(self.length),
+            tokens=self.total,
+            df={t: len(self.postings.get(t, ())) for t in set(tokenize(text))},
+            model=self.model.version,
+        )
+
+    def rank(self, q, stats):
+        scores = defaultdict(float)
+        avg = stats.tokens / max(stats.count, 1)
+        k1, b = 1.2, 0.75
+        terms = prepare(q.text)
+        for term in terms:
+            df = stats.df[term]
+            idf = math.log1p((stats.count - df + 0.5) / (df + 0.5))
+            for key, tf in self.postings.get(term, {}).items():
+                norm = 1 - b + b * self.length[key] / avg
+                scores[key] += idf * tf * (1 + k1) / (tf + k1 * norm)
+
+        weight = q.semantic_weight
+        vector = self.model.encode(terms)
+        # A semantic match may have no lexical overlap.
+        candidates = self.vectors if weight else scores
+
+        def hits():
+            for key in candidates:
+                lexical = scores.get(key, 0.0)
+                cosine = float(vector @ self.vectors[key]) if weight else 0.0
+                score = lexical
+                if weight:
+                    score = (1 - weight) * lexical / (1 + lexical) + weight * max(
+                        0, cosine
+                    )
+                if score > 1e-10:
+                    yield pb.Hit(id=key, score=score, bm25=lexical, cosine=cosine)
+
+        return heapq.nsmallest(q.k, hits(), key=order)

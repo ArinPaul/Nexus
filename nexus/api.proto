@@ -1,0 +1,45 @@
+syntax = "proto3";
+package nexus;
+
+message Document {
+  string id = 1;
+  string text = 2;
+}
+message Ack {}
+message Query {
+  string text = 1;
+  uint32 k = 2;
+  double semantic_weight = 3;
+}
+message Hit {
+  string id = 1;
+  double score = 2;
+  double bm25 = 3;
+  double cosine = 4;
+}
+message Results { repeated Hit hits = 1; }
+message Words { repeated string terms = 1; }
+
+service Search {
+  rpc Upsert(Document) returns (Ack);
+  rpc Find(Query) returns (Results);
+  rpc Suggest(Query) returns (Words);
+}
+
+// Internal RPCs let every shard use identical collection statistics.
+message Stats {
+  uint64 count = 1;
+  uint64 tokens = 2;
+  map<string,uint64> df = 3;
+  string model = 4;
+}
+message Plan {
+  Query query = 1;
+  Stats stats = 2;
+}
+service Partition {
+  rpc Put(Document) returns (Ack);
+  rpc Describe(Query) returns (Stats);
+  rpc Rank(Plan) returns (Results);
+  rpc Prefix(Query) returns (Words);
+}

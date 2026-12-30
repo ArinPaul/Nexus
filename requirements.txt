@@ -1,0 +1,11 @@
+grpcio==1.86.1
+grpcio-tools==1.86.1
+iniconfig==2.3.1
+numpy==2.6.0
+packaging==26.4
+pluggy==1.7.0
+protobuf==7.37.1
+Pygments==2.21.1
+pytest==9.2.0
+ruff==0.17.8
+typing_extensions==4.16.0

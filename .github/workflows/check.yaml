@@ -1,0 +1,20 @@
+name: Nexus checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: make setup
+      - run: make check
+      - run: docker compose config --quiet
+      - run: docker build -t nexus-search:local .
+      - run: docker compose up -d --no-build --wait --wait-timeout 60
+      - run: .venv/bin/python -m nexus.client find probe
+      - if: always()
+        run: docker compose down
