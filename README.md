@@ -17,6 +17,20 @@ flowchart LR
 
 **Standalone** runs the coordinator and two shards. Each shard rebuilds its in-memory indexes from SQLite on startup. **Managed** adds a journaled gateway, replicated shard groups, online migration, mutual TLS, and monitoring. Both expose the same [Search service](nexus/api.proto).
 
+## Public demo build
+
+The [Hugging Face Spaces deployment](docs/spaces.md) runs MiniLM and FAISS over 2,048 documents. Visitors can compare ranking methods, preview a single-document index, inspect live replica lag, and step through a recorded failover. Use `make space-image` to build the visitor interface locally.
+
+## Interactive dashboard
+
+After installing the [local dependencies](#run-locally), run `make dashboard` and open [Nexus on localhost](http://127.0.0.1:8791/). This command starts its own temporary cluster. It needs no Docker services or separate launcher.
+
+- Try `automobile` with semantic weights 0 and 0.6, inspect BM25 and cosine scores, and type `se` for prefix suggestions.
+- Add a document, check its shard assignment, and run a workload to refresh the latency chart.
+- Stop a replica, observe secondary reads, restart it, and migrate the collection to three shards.
+
+See the [dashboard guide](docs/dashboard.md) for MiniLM mode, metric definitions, and data lifetime.
+
 ## Run locally
 
 Use Python 3.13, Make, and OpenSSL with `req -addext` support on Linux or macOS. Run commands from the repository root. In the first terminal, install dependencies, generate the Protobuf bindings, and start the standalone cluster.

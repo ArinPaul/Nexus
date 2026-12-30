@@ -7,7 +7,7 @@ from pathlib import Path
 ROLES = ("gateway", "outbound", "replicas", "writer", "reader")
 
 
-def issue(base):
+def issue(base, *, local=False):
     dirs = {role: base / role for role in ROLES}
     expected = [
         folder / name
@@ -18,11 +18,12 @@ def issue(base):
         return
     if any(path.exists() for path in expected):
         raise RuntimeError("partial certificate set, refusing to overwrite it")
-    os.umask(0o077)
+    if not local:
+        os.umask(0o077)
     for role, folder in dirs.items():
         folder.mkdir(exist_ok=True, parents=True)
         sans = "DNS:gateway,IP:127.0.0.1"
-        if role == "replicas":
+        if role == "replicas" and not local:
             sans = ",".join(
                 "DNS:" + name for name in ("east1", "east2", "west1", "west2")
             )
@@ -60,7 +61,8 @@ def issue(base):
             b"".join((dirs[peer] / "cert.pem").read_bytes() for peer in peers)
         )
         for item in [folder, *folder.glob("*.pem")]:
-            os.chown(item, 10001, 10001)
+            if not local:
+                os.chown(item, 10001, 10001)
 
 
 if __name__ == "__main__":
