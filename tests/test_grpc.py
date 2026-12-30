@@ -1,9 +1,11 @@
+from contextlib import ExitStack
+
 import grpc
 import pytest
 
 from nexus import api_pb2 as pb
 from nexus import api_pb2_grpc as rpc
-from nexus.lesson_grpc import local_server
+from nexus.bench import start
 
 
 def test_query_bytes():
@@ -15,9 +17,15 @@ def test_query_bytes():
 
 
 @pytest.fixture(scope="module")
-def client():
-    with local_server() as target, grpc.insecure_channel(target) as channel:
-        yield rpc.SearchStub(channel)
+def client(tmp_path_factory):
+    path = tmp_path_factory.mktemp("grpc")
+    with ExitStack() as stack:
+        target = start(stack, "--db", str(path / "index.db"))
+        gateway = start(stack, "--shards", target)
+        channel = stack.enter_context(grpc.insecure_channel(gateway))
+        stub = rpc.SearchStub(channel)
+        stub.Upsert(pb.Document(id="cars", text="car card care cat"), timeout=3)
+        yield stub
 
 
 def test_remote_suggestions(client):
@@ -40,7 +48,15 @@ def test_invalid_request(client, text, k):
     assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
 
 
-def test_unimplemented_method(client):
-    with pytest.raises(grpc.RpcError) as error:
-        client.Find(pb.Query(text="car", k=1), timeout=3)
-    assert error.value.code() == grpc.StatusCode.UNIMPLEMENTED
+def test_find_uses_indexed_data(client):
+    result = client.Find(pb.Query(text="car", k=1), timeout=3)
+    assert [hit.id for hit in result.hits] == ["cars"]
+
+
+def test_unknown_method(tmp_path):
+    with ExitStack() as stack:
+        target = start(stack, "--db", str(tmp_path / "index.db"))
+        channel = stack.enter_context(grpc.insecure_channel(target))
+        with pytest.raises(grpc.RpcError) as error:
+            rpc.SearchStub(channel).Find(pb.Query(text="car", k=1), timeout=3)
+        assert error.value.code() == grpc.StatusCode.UNIMPLEMENTED

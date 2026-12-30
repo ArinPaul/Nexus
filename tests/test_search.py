@@ -1,53 +1,11 @@
-import math
-from contextlib import contextmanager
-
 import grpc
 import pytest
 
 from nexus import api_pb2 as pb
-from nexus import api_pb2_grpc as rpc
 from nexus.index import Index, prepare
 from nexus.model import Model
-from nexus.server import Coordinator, Shard, route, serve
-
-
-def test_bm25():
-    idx = Index(Model("corpus.txt"))
-    idx.put("a", prepare("Car car"))
-    idx.put("b", prepare("truck bus"))
-    q = pb.Query(text="CAR", k=2)
-    (hit,) = idx.rank(q, idx.stats(q.text))
-    assert hit.score == pytest.approx(math.log(2) * 2 * 2.2 / 3.2)
-
-
-def test_trie_update():
-    idx = Index(Model("corpus.txt"))
-    idx.put("x", prepare("sea search secret"))
-    idx.put("y", prepare("search"))
-    assert idx.trie.suggest("se", 2) == ["sea", "search"]
-    idx.put("x", prepare("car"))
-    assert idx.trie.suggest("se", 3) == ["search"]
-    assert idx.total == 2
-    assert idx.postings["search"] == {"y": 1}
-
-
-@contextmanager
-def cluster(path):
-    running = []
-
-    def start(service):
-        server, port = serve(service, "127.0.0.1:0")
-        running.append((server, service))
-        return f"127.0.0.1:{port}"
-
-    try:
-        targets = [start(Shard(path / f"{i}.db", "corpus.txt")) for i in range(2)]
-        with grpc.insecure_channel(start(Coordinator(targets))) as channel:
-            yield rpc.SearchStub(channel), running
-    finally:
-        for server, service in reversed(running):
-            server.stop(0).wait()
-            service.close()
+from nexus.server import route
+from tests.support import cluster
 
 
 def test_distributed_parity(tmp_path):

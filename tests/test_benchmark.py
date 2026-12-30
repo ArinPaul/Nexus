@@ -1,23 +1,24 @@
 from unittest.mock import patch
 
+from benchmarks.repeat import summarize
 from nexus import api_pb2 as pb
-from nexus.lesson_benchmark import summarize
-from nexus.lesson_semantic import collection, search
 
 
-def test_only_winners_become_messages():
-    index = collection()
-    expected = search(index, "car", 0.6, k=7)
+def test_only_winners_become_messages(semantic_index):
+    query = pb.Query(text="car", k=7, semantic_weight=0.6)
+    stats = semantic_index.stats(query.text)
+    expected = semantic_index.rank(query, stats)
+    query.k = 1
     assert len(expected) > 1
     with patch("nexus.index.pb.Hit", wraps=pb.Hit) as constructor:
-        assert search(index, "car", 0.6, k=1) == expected[:1]
+        assert semantic_index.rank(query, stats) == expected[:1]
         assert constructor.call_count == 1
 
 
-def test_lexical_skips_embedding():
-    index = collection()
+def test_lexical_skips_embedding(semantic_index):
+    index = semantic_index
     with patch.object(index.model, "encode") as encode:
-        assert search(index, "car", 0)[0].id == "A"
+        assert index.rank(pb.Query(text="car", k=2), index.stats("car"))[0].id == "A"
         encode.assert_not_called()
 
 

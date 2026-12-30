@@ -17,3 +17,10 @@ nexus/api_pb2*.py
 *.db-*
 *.db.lock
 *.onnx
+
+# Private study materials
+/LESSON_*.md
+/WALKTHROUGH.md
+/nexus/lesson*.py
+/tests/test_lesson_*.py
+/Nexus-Learning/

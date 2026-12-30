@@ -1,16 +1,47 @@
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 
 import grpc
 import pytest
 
 from nexus import api_pb2 as pb
-from nexus.lesson_recovery import backup, run
 from nexus.server import Coordinator, Shard
 
 
+def backup(shard, destination):
+    # Exclusive creation protects any existing backup from replacement.
+    with Path(destination).open("xb"):
+        pass
+    with shard.lock, closing(sqlite3.connect(destination)) as copy:
+        shard.db.backup(copy)
+        if copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise RuntimeError("Backup integrity check failed")
+
+
+def inspect(path):
+    with closing(Shard(path, "corpus.txt")) as shard:
+        index = shard.index
+        return len(index.length), len(index.postings.get("car", {})), index.total
+
+
 def test_backup_and_restart(tmp_path):
-    assert run(tmp_path) == ((40, 40, 120), (40, 39, 119))
+    folder = tmp_path
+    live = folder / "live.db"
+    snapshot = folder / "snapshot.db"
+    with closing(Shard(live, "corpus.txt")) as shard:
+
+        def write(i):
+            shard.Put(pb.Document(id=str(i), text=f"car road item{i}"), None)
+
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(write, range(40)))
+        backup(shard, snapshot)
+        shard.Put(pb.Document(id="0", text="python compiler"), None)
+    assert inspect(snapshot) == (40, 40, 120)
+    assert inspect(live) == (40, 39, 119)
 
 
 def test_backup_refuses_overwrite(tmp_path):

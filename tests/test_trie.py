@@ -43,3 +43,14 @@ def test_word_survives_until_last_posting_is_removed():
     assert index.trie.suggest("ca", 3) == ["card", "care", "cat"]
     index.put("B", prepare("cat"))
     assert index.trie.suggest("ca", 3) == ["care", "cat"]
+
+
+def test_trie_update():
+    idx = Index(Model("corpus.txt"))
+    idx.put("x", prepare("sea search secret"))
+    idx.put("y", prepare("search"))
+    assert idx.trie.suggest("se", 2) == ["sea", "search"]
+    idx.put("x", prepare("car"))
+    assert idx.trie.suggest("se", 3) == ["search"]
+    assert idx.total == 2
+    assert idx.postings["search"] == {"y": 1}

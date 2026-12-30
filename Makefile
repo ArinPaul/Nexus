@@ -12,5 +12,5 @@ test: proto
 	$(PY) -m pytest -q
 
 check: test
-	.venv/bin/ruff check nexus tests --extend-exclude 'api_pb2*.py'
-	.venv/bin/ruff format --check nexus tests --extend-exclude 'api_pb2*.py'
+	.venv/bin/ruff check nexus tests benchmarks --extend-exclude 'api_pb2*.py'
+	.venv/bin/ruff format --check nexus tests benchmarks --extend-exclude 'api_pb2*.py'

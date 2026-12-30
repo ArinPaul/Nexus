@@ -7,8 +7,8 @@ import pytest
 from nexus import api_pb2 as pb
 from nexus import api_pb2_grpc as rpc
 from nexus import metrics, transport
-from nexus.lesson_hardening import pair
 from nexus.server import Coordinator, serve
+from tests.support import pair
 
 
 def test_metrics_and_quota(monkeypatch):
