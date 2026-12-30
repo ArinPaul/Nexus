@@ -109,11 +109,11 @@ class Index:
                 scores[key] += idf * tf * (1 + k1) / (tf + k1 * norm)
 
         weight = q.semantic_weight
-        vector = self.model.encode(terms)
+        vector = self.model.encode(terms) if weight else None
         # A semantic match may have no lexical overlap.
         candidates = self.vectors if weight else scores
 
-        def hits():
+        def ranked_keys():
             for key in candidates:
                 lexical = scores.get(key, 0.0)
                 cosine = float(vector @ self.vectors[key]) if weight else 0.0
@@ -123,6 +123,10 @@ class Index:
                         0, cosine
                     )
                 if score > 1e-10:
-                    yield pb.Hit(id=key, score=score, bm25=lexical, cosine=cosine)
+                    yield -score, key, lexical, cosine
 
-        return heapq.nsmallest(q.k, hits(), key=order)
+        # Unique IDs break ties. Build protobuf messages only for winners.
+        return [
+            pb.Hit(id=key, score=-negative, bm25=lexical, cosine=cosine)
+            for negative, key, lexical, cosine in heapq.nsmallest(q.k, ranked_keys())
+        ]
