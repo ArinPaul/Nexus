@@ -11,3 +11,9 @@ nexus/api_pb2*.py
 *.pem
 *.key
 *.p12
+
+# Local journals, database exports and model weights
+*.db
+*.db-*
+*.db.lock
+*.onnx

@@ -6,3 +6,4 @@ nexus/__pycache__/
 nexus/api_pb2*.py
 !requirements.txt
 !corpus.txt
+!requirements-vector.txt

@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 
 from nexus import api_pb2 as pb
 from nexus.model import tokenize
+from nexus.vectors import Graph
 
 
 class Trie:
@@ -61,7 +62,8 @@ def order(hit):
 
 
 class Index:
-    def __init__(self, model):
+    def __init__(self, model, ann=False):
+        self.graph = Graph(model.dim) if ann else None
         self.model = model
         self.postings = defaultdict(dict)
         self.forward = {}
@@ -70,7 +72,16 @@ class Index:
         self.trie = Trie()
         self.vectors = {}
 
-    def put(self, key, counts):
+    def embed(self, counts, text=None):
+        if hasattr(self.model, "encode_text"):
+            if text is None:
+                raise ValueError("transformers require original text")
+            return self.model.encode_text(text)
+        return self.model.encode(counts)
+
+    def put(self, key, counts, text=None, vector=None):
+        if vector is None:
+            vector = self.embed(counts, text)
         # Remove old contributions before replacing an existing ID.
         self.total -= self.length.get(key, 0)
         for term in self.forward.get(key, ()):
@@ -82,7 +93,14 @@ class Index:
         self.forward[key] = counts
         self.length[key] = sum(counts.values())
         self.total += self.length[key]
-        self.vectors[key] = self.model.encode(counts)
+        self.vectors[key] = vector
+        if self.graph is not None:
+            self.graph.put(key, vector)
+            if len(self.graph.keys) > 1.25 * len(self.vectors) + 64:
+                rebuilt = Graph(self.model.dim)
+                for doc_id, embedding in self.vectors.items():
+                    rebuilt.put(doc_id, embedding)
+                self.graph = rebuilt
         for term, tf in counts.items():
             if term not in self.postings:
                 self.trie.add(term)
@@ -109,9 +127,18 @@ class Index:
                 scores[key] += idf * tf * (1 + k1) / (tf + k1 * norm)
 
         weight = q.semantic_weight
-        vector = self.model.encode(terms) if weight else None
+        vector = None
+        if weight:
+            vector = (
+                self.model.query(q.text)
+                if hasattr(self.model, "query")
+                else self.model.encode(terms)
+            )
         # A semantic match may have no lexical overlap.
         candidates = self.vectors if weight else scores
+        if weight and self.graph is not None:
+            neighbors = self.graph.candidates(vector, max(64, 4 * q.k))
+            candidates = set(neighbors).union(scores)
 
         def ranked_keys():
             for key in candidates:
