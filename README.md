@@ -1,6 +1,6 @@
 # Nexus
 
-A Python 3.13 distributed search engine you can run on one machine. Start with the [annotated source tutorial](WALKTHROUGH.md). Every handwritten module and configuration file appears there in build order.
+A Python 3.13 distributed search engine you can run on one machine. Start with [Lesson 1 · From text to an inverted index](LESSON_01.md). The [annotated source tutorial](WALKTHROUGH.md) covers the original engine in build order.
 
 ## 1. Trace a request
 
