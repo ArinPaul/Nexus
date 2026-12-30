@@ -4,6 +4,10 @@
 
 Nexus is a distributed search engine written in Python. It ranks documents by keyword relevance and semantic similarity, completes prefixes as you type, and serves queries across replicated shards through a gRPC API.
 
+[![Nexus dashboard showing browser search latency, document distribution across two shards, and recorded replica health](docs/images/dashboard.png)](https://arinpaul56-nexus-search.static.hf.space/#overview)
+
+*The [interactive dashboard](https://arinpaul56-nexus-search.static.hf.space/#overview) measures search latency in your browser. Replica health comes from a recorded Nexus cluster run.*
+
 Two questions drive the design. **How do you compare scores from different shards?** Nexus collects global term statistics before ranking. **How do you keep serving reads when a replica falls behind?** The managed gateway tracks which journal entries each replica has applied and routes reads to current copies.
 
 In a [recorded local benchmark](benchmarks/replicated-load.json), Nexus sustained **1,829 mixed operations/s** with **22.35 ms p95 lexical search latency** across 100,000 synthetic documents and 24 clients. The [benchmark section](#benchmarks) describes the workload and its limits.
