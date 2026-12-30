@@ -16,7 +16,9 @@ class Trie:
     def add(self, word):
         node = self
         for c in word:
-            node = node.children.setdefault(c, Trie())
+            if c not in node.children:
+                node.children[c] = Trie()
+            node = node.children[c]
         node.terminal = True
 
     def discard(self, word):

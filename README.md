@@ -1,6 +1,6 @@
 # Nexus
 
-A Python 3.13 distributed search engine you can run on one machine. Start with [Lesson 1 · From text to an inverted index](LESSON_01.md). Continue with [Lesson 2 · BM25 ranking](LESSON_02.md). The [annotated source tutorial](WALKTHROUGH.md) covers the original engine in build order.
+A Python 3.13 distributed search engine you can run on one machine. Start with [Lesson 1 · From text to an inverted index](LESSON_01.md). Continue with [Lesson 2 · BM25 ranking](LESSON_02.md) and [Lesson 3 · Trie autocomplete](LESSON_03.md). The [annotated source tutorial](WALKTHROUGH.md) covers the original engine in build order.
 
 ## 1. Trace a request
 
