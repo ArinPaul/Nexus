@@ -1,0 +1,89 @@
+name: nexus-managed
+x-service: &service
+  image: nexus-search:managed
+  depends_on:
+    certs: {condition: service_completed_successfully}
+  restart: on-failure:3
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  read_only: true
+  tmpfs: [/tmp]
+x-replica: &replica
+  <<: *service
+  command: ["--replica", "/data/index.db", "--tls-dir", "/tls", "--metrics", "0.0.0.0:9100", "--ann", "--model-dir", "/model"]
+  environment: {OMP_NUM_THREADS: "1"}
+x-client: &client
+  image: nexus-search:managed
+  profiles: [tools]
+  entrypoint: ["python", "-B", "-m", "nexus.client", "--target", "gateway:50051", "--tls-dir", "/tls"]
+services:
+  certs:
+    image: nexus-search:managed
+    user: "0:0"
+    network_mode: none
+    entrypoint: ["python", "-B", "-m", "nexus.dev_certs"]
+    volumes:
+      - gateway-id:/identities/gateway
+      - outbound-id:/identities/outbound
+      - replica-id:/identities/replicas
+      - writer-id:/identities/writer
+      - reader-id:/identities/reader
+  east1:
+    <<: *replica
+    volumes: ["east1:/data", "replica-id:/tls:ro", "./data/minilm:/model:ro"]
+  east2:
+    <<: *replica
+    volumes: ["east2:/data", "replica-id:/tls:ro", "./data/minilm:/model:ro"]
+  west1:
+    <<: *replica
+    volumes: ["west1:/data", "replica-id:/tls:ro", "./data/minilm:/model:ro"]
+  west2:
+    <<: *replica
+    volumes: ["west2:/data", "replica-id:/tls:ro", "./data/minilm:/model:ro"]
+  gateway:
+    <<: *service
+    command: ["--journal", "/data/gateway.db", "--topology", "/config/layout.json",
+              "--tls-dir", "/in", "--shard-tls-dir", "/out", "--writer-cn", "writer",
+              "--qps", "500", "--metrics", "0.0.0.0:9100"]
+    volumes: ["journal:/data", "gateway-id:/in:ro", "outbound-id:/out:ro", "./deploy:/config:ro"]
+    ports: ["127.0.0.1:51051:50051", "127.0.0.1:19100:9100"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; assert b'nexus_ready 1.0' in urlopen('http://localhost:9100/metrics',timeout=2).read()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  writer:
+    <<: *client
+    volumes: ["writer-id:/tls:ro"]
+  reader:
+    <<: *client
+    volumes: ["reader-id:/tls:ro"]
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:12.3.1
+    depends_on: [prometheus]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes: ["./deploy/grafana:/etc/grafana/provisioning:ro", "./deploy/panels:/var/lib/nexus-panels:ro"]
+    ports: ["127.0.0.1:13000:3000"]
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    volumes: ["./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro"]
+    ports: ["127.0.0.1:19090:9090"]
+volumes:
+  east1:
+  east2:
+  west1:
+  west2:
+  journal:
+  gateway-id:
+  outbound-id:
+  replica-id:
+  writer-id:
+  reader-id:

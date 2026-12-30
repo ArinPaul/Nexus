@@ -1,0 +1,19 @@
+groups:
+  - name: nexus
+    rules:
+      - alert: NexusTargetDown
+        expr: up{job="nexus"} == 0
+        for: 30s
+        labels: {severity: critical}
+      - alert: NexusGatewayNotReady
+        expr: nexus_ready{instance="gateway:9100"} == 0
+        for: 30s
+        labels: {severity: critical}
+      - alert: NexusReplicaBehind
+        expr: nexus_replica_lag > 0
+        for: 1m
+        labels: {severity: warning}
+      - alert: NexusSlowFind
+        expr: histogram_quantile(0.95, sum by (le) (rate(nexus_rpc_seconds_bucket{method="Find"}[5m]))) > 0.25
+        for: 5m
+        labels: {severity: warning}

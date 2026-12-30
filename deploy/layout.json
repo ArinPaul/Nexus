@@ -1,0 +1,7 @@
+{
+  "generation": "blue",
+  "groups": {
+    "east": ["east1:50051", "east2:50051"],
+    "west": ["west1:50051", "west2:50051"]
+  }
+}

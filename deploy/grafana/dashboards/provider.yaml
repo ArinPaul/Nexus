@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Nexus
+    type: file
+    disableDeletion: true
+    options:
+      path: /var/lib/nexus-panels
