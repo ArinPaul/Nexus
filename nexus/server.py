@@ -14,6 +14,7 @@ import grpc
 
 from nexus import api_pb2 as pb
 from nexus import api_pb2_grpc as rpc
+from nexus import transport
 from nexus.index import Index, order, prepare
 from nexus.model import Model
 
@@ -89,10 +90,10 @@ def route(key, size):
 
 
 class Coordinator(rpc.SearchServicer):
-    def __init__(self, targets):
+    def __init__(self, targets, shard_tls_dir=None):
         if len(set(targets)) != len(targets):
             raise ValueError("duplicate shard address")
-        self.channels = [grpc.insecure_channel(t) for t in targets]
+        self.channels = [transport.channel(t, shard_tls_dir) for t in targets]
         self.shards = [rpc.PartitionStub(ch) for ch in self.channels]
         self.pool = ThreadPoolExecutor(max_workers=32)
         self.write_lock = threading.Lock()
@@ -165,7 +166,7 @@ class Coordinator(rpc.SearchServicer):
             channel.close()
 
 
-def serve(service, address):
+def serve(service, address, tls_dir=None):
     server = grpc.server(
         ThreadPoolExecutor(max_workers=16),
         maximum_concurrent_rpcs=64,
@@ -175,7 +176,7 @@ def serve(service, address):
         rpc.add_PartitionServicer_to_server(service, server)
     else:
         rpc.add_SearchServicer_to_server(service, server)
-    port = server.add_insecure_port(address)
+    port = transport.listen(server, address, tls_dir)
     server.start()
     return server, port
 
@@ -184,12 +185,24 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--listen", required=True)
     parser.add_argument("--corpus", default="corpus.txt")
+    parser.add_argument("--tls-dir", help="listener identity and trusted client roots")
+    parser.add_argument(
+        "--shard-tls-dir", help="coordinator identity for outbound RPCs"
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--db")
     mode.add_argument("--shards", nargs="+")
     args = parser.parse_args()
-    service = Shard(args.db, args.corpus) if args.db else Coordinator(args.shards)
-    server, port = serve(service, args.listen)
+    if args.db and args.shard_tls_dir is not None:
+        parser.error("--shard-tls-dir applies only to the coordinator")
+    if args.shards and (args.tls_dir is None) != (args.shard_tls_dir is None):
+        parser.error("provide both TLS directories or neither for the coordinator")
+    service = (
+        Shard(args.db, args.corpus)
+        if args.db
+        else Coordinator(args.shards, args.shard_tls_dir)
+    )
+    server, port = serve(service, args.listen, args.tls_dir)
     print(type(service).__name__, "listening on", port, flush=True)
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):

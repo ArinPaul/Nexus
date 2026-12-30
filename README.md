@@ -1,6 +1,18 @@
 # Nexus
 
-A Python 3.13 distributed search engine you can run on one machine. Start with [Lesson 1 · From text to an inverted index](LESSON_01.md). Continue with [Lesson 2 · BM25 ranking](LESSON_02.md), [Lesson 3 · Trie autocomplete](LESSON_03.md), [Lesson 4 · Protobuf and gRPC](LESSON_04.md) and [Lesson 5 · Distributed sharding](LESSON_05.md). The [annotated source tutorial](WALKTHROUGH.md) covers the original engine in build order.
+A Python 3.13 distributed search engine you can run on one machine. The [annotated source tutorial](WALKTHROUGH.md) covers the first implementation. Each lesson below includes code and tests.
+
+| Lesson | What you can reproduce |
+|---|---|
+| [1 · Inverted indexing](LESSON_01.md) | Trace tokens, postings and replacements |
+| [2 · BM25](LESSON_02.md) | Calculate a ranking by hand |
+| [3 · Trie autocomplete](LESSON_03.md) | Watch branches appear and disappear |
+| [4 · Protobuf and gRPC](LESSON_04.md) | Decode a real autocomplete request |
+| [5 · Sharding](LESSON_05.md) | Compare local and global scores and simulate an outage |
+| [6 · Semantic retrieval](LESSON_06.md) | Inspect vectors, hybrid scoring, recall and nDCG |
+| [7 · Persistence and concurrency](LESSON_07.md) | Run concurrent writes and recover a snapshot |
+| [8 · Benchmarking](LESSON_08.md) | Compare five-run medians before and after optimization |
+| [9 · Production hardening](LESSON_09.md) | Test mutual TLS and simulate a shard membership change |
 
 ## 1. Trace a request
 
@@ -17,7 +29,7 @@ Python CLI ──gRPC──▶ coordinator :50051
 
 ## 2. Set up locally
 
-The current workspace already has a virtual environment and generated Python files. For a fresh checkout, use Python 3.13 and Make. On this Mac the system python3 is older, so use the explicit interpreter.
+For a fresh checkout, use Python 3.13, Make and OpenSSL with req -addext support for the mutual TLS tests. On this Mac the system python3 is older, so use the explicit interpreter.
 
 ```sh
 cd /Users/arinpaul/Desktop/Workspace/Nexus
@@ -58,6 +70,8 @@ make check
 .venv/bin/python -m nexus.bench --shards 2
 ```
 
+The table below preserves the initial baseline. For the updated five-run results and raw JSON, see [Lesson 8](LESSON_08.md).
+
 One measured run on Apple silicon, macOS, Python 3.13.9. Each configuration ingested 1,000 synthetic five-token documents sequentially, then ran 30 warmups and 600 timed RPCs per mode with four concurrent clients, six rotating queries and k = 10. Client latency includes local RPC time. A failed call stops the run.
 
 | Shards | Mode | Queries/s | p50 ms | p95 ms | p99 ms |
@@ -71,7 +85,7 @@ Writes per second were 3302.3 and 2951.9 respectively. Extra RPCs may outweigh p
 
 ## 5. Deploy on a private development machine
 
-Stop the native launcher first so port 50051 is free. Docker uses separate named volumes. Only the coordinator is published on host loopback.
+Compose uses plaintext by default. See [Lesson 9](LESSON_09.md) for the opt-in mutual TLS flags. Stop the native launcher first so port 50051 is free. Docker uses separate named volumes. Only the coordinator is published on host loopback.
 
 ```sh
 docker compose config --quiet
@@ -85,32 +99,28 @@ docker compose down
 
 Repeat step 3's client commands before shutdown for a live demo. Down preserves the volumes. Keep the order and number of shards fixed. Changing either requires exporting documents and reindexing into fresh volumes. Back up each SQLite database with SQLite's backup API and test restoring before changing the topology.
 
-## 6. Publish when ready
+## 6. Review and publish updates
 
-Git is initialized on main. No remote was created. Review the tracked file list for private content before publishing. Run the commit command only if there are staged changes.
+This checkout tracks origin/main. Check the destination and commits before publishing.
 
 ```sh
-git status --short
-git ls-files
-git add README.md WALKTHROUGH.md nexus tests .github .gitignore .dockerignore Dockerfile compose.yaml Makefile corpus.txt requirements.txt
-git diff --cached --stat
-git commit -m "Build distributed BM25 and latent semantic retrieval in Python"
-gh auth status
-gh repo create Nexus --private --source=. --remote=origin --push
+git status -sb
+git remote -v
+git log --oneline origin/main..HEAD
+make check
+git push origin main
 gh run list
 ```
 
-Use `gh auth login` if needed. Change visibility deliberately once the CI run succeeds and you have reviewed the repository.
-
 ## 7. Present the evidence
 
-A defensible résumé bullet is “Built a Python/gRPC search engine with two SQLite-backed shards, global BM25 scoring, trie autocomplete and latent semantic retrieval. Measured 3.14 ms p95 across 600 hybrid queries on 1,000 synthetic documents with four local clients.”
+A defensible résumé bullet is “Built a Python/gRPC search engine with two SQLite-backed shards, global BM25 scoring, trie autocomplete and latent semantic retrieval. Measured a median p95 of 2.94 ms over five runs of 600 hybrid queries on 1,000 synthetic documents with four local clients.”
 
 For an interview, demonstrate replacing an ID and explain how stale words disappear. Show the parity test, then explain why adding a shard slowed the lexical workload.
 
 ### Remaining work before public production
 
-1. Keep the unauthenticated plaintext RPCs private. Add TLS, caller authentication, authorization for internal calls, request quotas and adversarial input tests.
+1. Enable mutual TLS with managed identities on both hops. Add per-method authorization, request quotas, certificate rotation and adversarial input tests.
 2. Add replication, leader failover, durable routing metadata, online migration and recovery drills. Currently each shard and the coordinator are single points of failure. All indexes must fit in memory. Each shard serializes reads and writes.
 3. Instrument per-shard latency, timeouts, retry counts, memory and queue depth. Load-test simultaneous reads and writes and verify consistency under interrupted RPCs.
 4. Evaluate held-out queries with labeled relevance using recall@10 and nDCG@10. The 12-line corpus teaches only three broad topics. Unknown terms contribute zero semantic evidence. Replace dense SVD and exhaustive scanning for larger collections after measuring retrieval quality and cost.

@@ -7,11 +7,13 @@ from google.protobuf.json_format import MessageToJson
 
 from nexus import api_pb2 as pb
 from nexus import api_pb2_grpc as rpc
+from nexus import transport
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", default="127.0.0.1:50051")
+    parser.add_argument("--tls-dir", help="client identity and trusted server roots")
     commands = parser.add_subparsers(required=True, dest="action")
     put = commands.add_parser("put")
     put.add_argument("id")
@@ -23,7 +25,7 @@ def main():
         if name == "find":
             cmd.add_argument("--weight", type=float, default=0)
     args = parser.parse_args()
-    with grpc.insecure_channel(args.target) as ch:
+    with transport.channel(args.target, args.tls_dir) as ch:
         stub = rpc.SearchStub(ch)
         try:
             if args.action == "put":

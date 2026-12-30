@@ -6,3 +6,8 @@ data/
 nexus/api_pb2*.py
 .env
 .DS_Store
+
+# Local TLS material
+*.pem
+*.key
+*.p12
