@@ -16,7 +16,7 @@ def build(folder):
         raise ValueError("Incomplete sample export")
     data["benchmarks"] = {
         n: json.loads((ROOT / f"benchmarks/{n}.json").read_text())
-        for n in ("replicated-load", "ann", "ann-ef96")
+        for n in ("replicated-load", "snapshot-load", "quality", "ann", "ann-ef96")
     }
     folder.mkdir(exist_ok=False)
     (folder / "python-license.txt").write_text(data.pop("license"))

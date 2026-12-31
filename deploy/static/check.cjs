@@ -7,6 +7,9 @@ require("./browser.js");
   const {init, api} = window.nexusBrowser;
   await init();
   assert.equal(data.catalog.length, 2048);
+  for (const report of ["snapshot-load", "replicated-load", "quality"]) {
+    assert.deepEqual(data.benchmarks[report], require("../../benchmarks/" + report + ".json"));
+  }
   const query = {text:"automobile", k:5, weight:0};
   const lexical = api("search",query);
   const hybrid = api("search",{...query, weight:0.6});

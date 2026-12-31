@@ -282,17 +282,19 @@ function cluster() {
   );
 }
 function bench() {
-  const b = benchmarks["replicated-load"];
+  const b = benchmarks["snapshot-load"];
+  const baseline = benchmarks["replicated-load"];
+  const q = benchmarks.quality;
   return (
     heading(
       "Benchmarks",
-      "Recorded loopback measurements and a separate live workload.",
+      "Live session timings and recorded Python benchmarks.",
       workload(),
     ) +
     `<div class="card"><div class="row"><h2>${browserDemo ? "Browser workload" : "Latest session workload"}</h2>${pill(true, "Live session")}</div>
  <div class="value">${state.rate.toFixed(1)} <span>${browserDemo ? "operations/s" : "RPC/s"}</span></div>
  <p>48 sequential calls · 38 Find and 10 Suggest · ${state.model} · ${browserDemo ? "in this tab" : "mTLS"}. Runs once on startup and when you select Run workload.</p></div>
- <div class="grid equal space"><div class="card"><h2>Replicated load <span class="tag">Recorded</span></h2>
+ <div class="grid equal space"><div class="card"><h2>Snapshot reads <span class="tag">Recorded</span></h2>
  <p>${b.documents.toLocaleString()} documents · ${b.requests.toLocaleString()} requests · ${b.clients} clients</p>
  <div class="value">${b.successful_per_s} <span>operations/s</span></div><p>Plaintext local RPCs · lexical queries · latency in ms</p>
  ${table(
@@ -301,15 +303,28 @@ function bench() {
      (m) =>
        `<tr><td>${m}</td><td>${b[m].count}</td><td>${b[m].p50_ms}</td><td>${b[m].p95_ms}</td><td>${b[m].p99_ms}</td></tr>`,
    ),
- )}</div>
- <div class="card"><h2>HNSW recall <span class="tag">Recorded</span></h2><p>10,000 synthetic vectors · 384 dimensions · 100 queries. Increasing search effort improves recall at higher lookup cost.</p>
+ )}
+ <p>During replication, searches use the last position available in every shard group. Each replica keeps two index buffers.</p>
+ <p>Original run · ${baseline.successful_per_s} operations/s · ${baseline.upsert.p99_ms} ms upsert p99. Initial ingestion measured ${baseline.ingest_per_s} docs/s originally and ${b.ingest_per_s} docs/s with snapshots. The original hardware is unknown.</p></div>
+ <div class="card"><h2>Search quality <span class="tag">Recorded</span></h2>
+ <p>${q.queries} labeled queries · ${q.documents} example documents · exact Python ranking. This small evaluation is separate from the browser catalog.</p>
+ ${table(
+   ["Mode", "Weight", "Recall@" + q.k, "nDCG@" + q.k],
+   [["bm25", "BM25"], ["semantic", "MiniLM"], ["hybrid", "Hybrid"]].map(
+     ([key, name]) =>
+       `<tr><td>${name}</td><td>${q.weights[key]}</td><td>${q.averages[key].recall.toFixed(4)}</td><td>${q.averages[key].ndcg.toFixed(4)}</td></tr>`,
+   ),
+ )}
+ <p>Recall measures how many relevant results appeared. nDCG rewards placing them earlier. For “flat tire on my bike”, MiniLM ranked the bicycle guide first and hybrid placed it second.</p>
+ </div></div>
+ <div class="card space"><h2>HNSW recall <span class="tag">Recorded</span></h2><p>10,000 synthetic vectors · 384 dimensions · 100 queries. Increasing search effort improves recall at higher lookup cost.</p>
  ${table(
    ["efSearch", "Recall@10", "P95 lookup"],
    ["ann-ef96", "ann"].map(
      (n, i) =>
        `<tr><td>${i ? 384 : 96}</td><td>${(100 * benchmarks[n].mean_recall_at_10).toFixed(1)}%</td><td>${benchmarks[n].p95_lookup_ms} ms</td></tr>`,
    ),
- )}</div></div>`
+ )}</div>`
   );
 }
 function render() {

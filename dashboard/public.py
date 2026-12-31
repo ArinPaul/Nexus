@@ -110,7 +110,13 @@ class Application:
                 json.dumps(
                     {
                         n: json.loads(Path(f"benchmarks/{n}.json").read_text())
-                        for n in ("ann", "ann-ef96", "replicated-load")
+                        for n in (
+                            "ann",
+                            "ann-ef96",
+                            "replicated-load",
+                            "snapshot-load",
+                            "quality",
+                        )
                     }
                 ).encode(),
             ),

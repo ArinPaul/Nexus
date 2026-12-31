@@ -17,6 +17,8 @@ def package(dest):
         "requirements-vector.txt",
         "corpus.txt",
         "benchmarks/replicated-load.json",
+        "benchmarks/snapshot-load.json",
+        "benchmarks/quality.json",
         "benchmarks/ann.json",
         "benchmarks/ann-ef96.json",
         "nexus/api.proto",

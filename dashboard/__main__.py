@@ -62,7 +62,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(
                 {
                     f: json.loads(Path(f"benchmarks/{f}.json").read_text())
-                    for f in ("replicated-load", "ann", "ann-ef96")
+                    for f in (
+                        "replicated-load",
+                        "snapshot-load",
+                        "quality",
+                        "ann",
+                        "ann-ef96",
+                    )
                 }
             )
         self.send_error(404)
