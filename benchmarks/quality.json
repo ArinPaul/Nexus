@@ -1,0 +1,845 @@
+{
+  "minilm_revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "documents": 18,
+  "queries": 24,
+  "k": 3,
+  "weights": {
+    "bm25": 0.0,
+    "semantic": 1.0,
+    "hybrid": 0.6
+  },
+  "averages": {
+    "bm25": {
+      "recall": 0.7708,
+      "ndcg": 0.7547
+    },
+    "semantic": {
+      "recall": 1.0,
+      "ndcg": 0.9967
+    },
+    "hybrid": {
+      "recall": 0.9792,
+      "ndcg": 0.9224
+    }
+  },
+  "per_query": [
+    {
+      "query": "inverted index",
+      "relevant": [
+        "doc-013",
+        "doc-017"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-013",
+            "doc-017"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-013",
+            "doc-017",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-013",
+            "doc-017",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "BM25",
+      "relevant": [
+        "doc-014"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-014",
+            "doc-013",
+            "doc-005"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-014",
+            "doc-013",
+            "doc-005"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "prefix search",
+      "relevant": [
+        "doc-016"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-016",
+            "doc-013",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-016",
+            "doc-013",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-016",
+            "doc-013",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "vector similarity",
+      "relevant": [
+        "doc-015"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-015"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-015",
+            "doc-013",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-015",
+            "doc-013",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "replica failover",
+      "relevant": [
+        "doc-018"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-018"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-018",
+            "doc-017",
+            "doc-012"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-018",
+            "doc-017",
+            "doc-012"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "SQLite journal",
+      "relevant": [
+        "doc-012"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-012"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-012",
+            "doc-015",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-012",
+            "doc-015",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "compiler design",
+      "relevant": [
+        "doc-008"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-008"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-008",
+            "doc-010",
+            "doc-011"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-008",
+            "doc-010",
+            "doc-011"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "electric car charging",
+      "relevant": [
+        "doc-004"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-004",
+            "doc-001"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-004",
+            "doc-001",
+            "doc-002"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-004",
+            "doc-001",
+            "doc-002"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "flat tire on my bike",
+      "relevant": [
+        "doc-005"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-002"
+          ],
+          "recall": 0.0,
+          "ndcg": 0.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-005",
+            "doc-002",
+            "doc-003"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-002",
+            "doc-005",
+            "doc-003"
+          ],
+          "recall": 1.0,
+          "ndcg": 0.6309297535714575
+        }
+      }
+    },
+    {
+      "query": "what to check under the hood before driving",
+      "relevant": [
+        "doc-002"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-002",
+            "doc-001",
+            "doc-015"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-002",
+            "doc-003",
+            "doc-004"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-002",
+            "doc-001",
+            "doc-018"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "driving safely on wet pavement",
+      "relevant": [
+        "doc-003"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-002"
+          ],
+          "recall": 0.0,
+          "ndcg": 0.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-003",
+            "doc-001",
+            "doc-002"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-002",
+            "doc-003",
+            "doc-001"
+          ],
+          "recall": 1.0,
+          "ndcg": 0.6309297535714575
+        }
+      }
+    },
+    {
+      "query": "where to plug in my EV",
+      "relevant": [
+        "doc-004"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-003",
+            "doc-015",
+            "doc-007"
+          ],
+          "recall": 0.0,
+          "ndcg": 0.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-004",
+            "doc-002",
+            "doc-001"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-003",
+            "doc-004",
+            "doc-013"
+          ],
+          "recall": 1.0,
+          "ndcg": 0.6309297535714575
+        }
+      }
+    },
+    {
+      "query": "find words as I type",
+      "relevant": [
+        "doc-016"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-013"
+          ],
+          "recall": 0.0,
+          "ndcg": 0.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-016",
+            "doc-013",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-013",
+            "doc-016",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 0.6309297535714575
+        }
+      }
+    },
+    {
+      "query": "read from a backup when the primary goes down",
+      "relevant": [
+        "doc-018"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-018",
+            "doc-001",
+            "doc-002"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-018",
+            "doc-012",
+            "doc-002"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-018",
+            "doc-002",
+            "doc-012"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "turn a program into machine instructions",
+      "relevant": [
+        "doc-008"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-008",
+            "doc-007",
+            "doc-010"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-008",
+            "doc-010",
+            "doc-007"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-008",
+            "doc-007",
+            "doc-010"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "similar meaning despite different wording",
+      "relevant": [
+        "doc-015"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [],
+          "recall": 0.0,
+          "ndcg": 0.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-015",
+            "doc-013",
+            "doc-010"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-015",
+            "doc-013",
+            "doc-010"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "python source analysis",
+      "relevant": [
+        "doc-010"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-008",
+            "doc-007",
+            "doc-010"
+          ],
+          "recall": 1.0,
+          "ndcg": 0.5
+        },
+        "semantic": {
+          "hits": [
+            "doc-010",
+            "doc-007",
+            "doc-008"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-010",
+            "doc-007",
+            "doc-008"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "Python CSV parser",
+      "relevant": [
+        "doc-007"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-007",
+            "doc-010"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-007",
+            "doc-010",
+            "doc-016"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-007",
+            "doc-010",
+            "doc-016"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "software testing and deployment",
+      "relevant": [
+        "doc-009",
+        "doc-011"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-009",
+            "doc-011",
+            "doc-006"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-009",
+            "doc-011",
+            "doc-008"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-009",
+            "doc-011",
+            "doc-002"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "split an index between servers",
+      "relevant": [
+        "doc-017"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-017",
+            "doc-013",
+            "doc-010"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-017",
+            "doc-013",
+            "doc-014"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-017",
+            "doc-013",
+            "doc-018"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "rank documents for a search query",
+      "relevant": [
+        "doc-014",
+        "doc-015"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-015",
+            "doc-014",
+            "doc-016"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-014",
+            "doc-015",
+            "doc-013"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-014",
+            "doc-015",
+            "doc-013"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "rail versus road transport",
+      "relevant": [
+        "doc-006"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-006",
+            "doc-001"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-006",
+            "doc-001",
+            "doc-004"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-006",
+            "doc-001",
+            "doc-004"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    },
+    {
+      "query": "prepare for a long car journey",
+      "relevant": [
+        "doc-001",
+        "doc-002"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-001",
+            "doc-008",
+            "doc-009"
+          ],
+          "recall": 0.5,
+          "ndcg": 0.6131471927654584
+        },
+        "semantic": {
+          "hits": [
+            "doc-001",
+            "doc-006",
+            "doc-002"
+          ],
+          "recall": 1.0,
+          "ndcg": 0.9197207891481876
+        },
+        "hybrid": {
+          "hits": [
+            "doc-001",
+            "doc-004",
+            "doc-003"
+          ],
+          "recall": 0.5,
+          "ndcg": 0.6131471927654584
+        }
+      }
+    },
+    {
+      "query": "recover database after crash",
+      "relevant": [
+        "doc-012"
+      ],
+      "results": {
+        "bm25": {
+          "hits": [
+            "doc-012"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "semantic": {
+          "hits": [
+            "doc-012",
+            "doc-018",
+            "doc-005"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        },
+        "hybrid": {
+          "hits": [
+            "doc-012",
+            "doc-018",
+            "doc-005"
+          ],
+          "recall": 1.0,
+          "ndcg": 1.0
+        }
+      }
+    }
+  ]
+}

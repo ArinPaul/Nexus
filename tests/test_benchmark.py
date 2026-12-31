@@ -30,3 +30,38 @@ def test_medians_by_configuration():
         for x in (1, 90, 3)
     ]
     assert [r["qps"] for r in summarize(rows)] == [3, 3, 6, 6]
+
+
+def test_latency_tables_match_saved_report():
+    import json
+    from pathlib import Path
+
+    for name, path in (
+        ("replicated-load", "README.md"),
+        ("replicated-load", "docs/benchmarking.md"),
+        ("snapshot-load", "docs/benchmarking.md"),
+    ):
+        report = json.loads(Path(f"benchmarks/{name}.json").read_text())
+        text = Path(path).read_text()
+        for op in ("find", "suggest", "upsert"):
+            row = report[op]
+            cells = [f"{row['count']:,}"] + [
+                f"{row[f'p{p}_ms']:.2f}" for p in (50, 95, 99)
+            ]
+            assert "| " + " | ".join(cells) + " |" in text
+
+
+def test_quality_report_is_reproducible():
+    import json
+    from pathlib import Path
+
+    import pytest
+
+    from benchmarks.quality import evaluate
+    from nexus.vectors import REVISION, MiniLM
+
+    if not Path("data/minilm/model.onnx").is_file():
+        pytest.skip("run python -m nexus.vectors")
+    saved = json.loads(Path("benchmarks/quality.json").read_text())
+    assert saved.pop("minilm_revision") == REVISION
+    assert evaluate(MiniLM("data/minilm")) == saved

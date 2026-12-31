@@ -1,0 +1,27 @@
+{
+  "documents": 100000,
+  "clients": 24,
+  "requests": 20000,
+  "ingest_per_s": 2591.3,
+  "elapsed_s": 9.677,
+  "successful_per_s": 2066.7,
+  "errors": {},
+  "upsert": {
+    "count": 1000,
+    "p50_ms": 10.98,
+    "p95_ms": 22.46,
+    "p99_ms": 35.64
+  },
+  "suggest": {
+    "count": 2000,
+    "p50_ms": 5.78,
+    "p95_ms": 11.97,
+    "p99_ms": 15.16
+  },
+  "find": {
+    "count": 17000,
+    "p50_ms": 11.45,
+    "p95_ms": 19.07,
+    "p99_ms": 25.81
+  }
+}

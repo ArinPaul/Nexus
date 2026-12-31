@@ -81,4 +81,8 @@ class Monitor(grpc.ServerInterceptor):
         )
 
 
-READY = Gauge("nexus_ready", "Managed gateway has a current replica for each group")
+READY = Gauge("nexus_ready", "Every group can serve the published snapshot")
+
+SNAPSHOT_LAG = Gauge(
+    "nexus_snapshot_lag", "Journal entries ahead of the published read position"
+)

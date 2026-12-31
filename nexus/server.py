@@ -75,24 +75,23 @@ class Shard(rpc.PartitionServicer):
             self.index.put(doc.id, counts, vector=vector)
         return pb.Ack()
 
-    def check_read(self, ctx):
-        """Standalone shards do not require a replication position."""
+    def read_index(self, ctx):
+        return self.index
 
     def Describe(self, q, ctx):
         with self.lock:
-            self.check_read(ctx)
-            return self.index.stats(q.text)
+            return self.read_index(ctx).stats(q.text)
 
     def Rank(self, plan, ctx):
         validate(ctx, plan.query)
         with self.lock:
-            self.check_read(ctx)
-            return pb.Results(hits=self.index.rank(plan.query, plan.stats))
+            return pb.Results(hits=self.read_index(ctx).rank(plan.query, plan.stats))
 
     def Prefix(self, q, ctx):
         with self.lock:
-            self.check_read(ctx)
-            return pb.Words(terms=self.index.trie.suggest(q.text.casefold(), q.k))
+            return pb.Words(
+                terms=self.read_index(ctx).trie.suggest(q.text.casefold(), q.k)
+            )
 
     def close(self):
         self.db.close()
@@ -138,13 +137,17 @@ class Coordinator(rpc.SearchServicer):
             return self.call(ctx, "Put", doc, end, [target])[0]
 
     def Find(self, q, ctx):
+        return self.find(q, ctx, self.call)
+
+    def find(self, q, ctx, call, *, pinned=False):
         validate(ctx, q)
         end = monotonic() + 3
         # Detect writes between the two rounds without serializing reads.
         for _ in range(3):
-            with self.write_lock:
-                start = self.epoch
-            parts = self.call(ctx, "Describe", q, end)
+            if not pinned:
+                with self.write_lock:
+                    start = self.epoch
+            parts = call(ctx, "Describe", q, end)
             if len({s.model for s in parts}) != 1:
                 ctx.abort(
                     grpc.StatusCode.FAILED_PRECONDITION, "inconsistent training corpora"
@@ -155,14 +158,14 @@ class Coordinator(rpc.SearchServicer):
                 stats.tokens += part.tokens
                 for term, df in part.df.items():
                     stats.df[term] += df
-            if start != self.epoch:
+            if not pinned and start != self.epoch:
                 metrics.RETRIES.inc()
                 continue
             # A write could populate an empty index before Rank.
             if not stats.count:
                 return pb.Results()
-            groups = self.call(ctx, "Rank", pb.Plan(query=q, stats=stats), end)
-            if start == self.epoch:
+            groups = call(ctx, "Rank", pb.Plan(query=q, stats=stats), end)
+            if pinned or start == self.epoch:
                 return pb.Results(
                     hits=heapq.nsmallest(
                         q.k, (h for group in groups for h in group.hits), key=order
@@ -171,8 +174,11 @@ class Coordinator(rpc.SearchServicer):
         ctx.abort(grpc.StatusCode.ABORTED, "concurrent updates, retry")
 
     def Suggest(self, q, ctx):
+        return self.suggest(q, ctx, self.call)
+
+    def suggest(self, q, ctx, call):
         validate(ctx, q)
-        groups = self.call(ctx, "Prefix", q, monotonic() + 3)
+        groups = call(ctx, "Prefix", q, monotonic() + 3)
         return pb.Words(
             terms=sorted({t for group in groups for t in group.terms})[: q.k]
         )
@@ -185,7 +191,7 @@ class Coordinator(rpc.SearchServicer):
 
 def serve(service, address, tls_dir=None, qps=0, writers=()):
     server = grpc.server(
-        ThreadPoolExecutor(max_workers=16),
+        ThreadPoolExecutor(max_workers=getattr(service, "rpc_workers", 16)),
         interceptors=[metrics.Monitor(qps, writers)],
         maximum_concurrent_rpcs=64,
         options=[("grpc.so_reuseport", 0)],

@@ -14,9 +14,21 @@ The [load driver](../nexus/load.py) uses a gateway and four replicas on one mach
 | --- | ---: | ---: | ---: | ---: |
 | Find | 17,000 | 11.49 | 22.35 | 43.24 |
 | Suggest | 2,000 | 10.18 | 21.17 | 34.40 |
-| Upsert | 1,000 | 10.65 | 19.62 | 31.42 |
+| Upsert | 1,000 | 10.65 | 19.62 | 41.21 |
 
 Network distance, TLS, transformer inference, and multi-host failures require separate measurements. The JSON captures a single run and does not include hardware metadata.
+
+### Snapshot reads
+
+The [snapshot run](../benchmarks/snapshot-load.json) used the same command on an Apple M4 running macOS arm64 and CPython 3.13.9. Initial ingestion reached 2,591.3 documents/s. The mixed phase completed 20,000 requests in 9.677 seconds at 2,066.7 successful operations/s with zero reported errors.
+
+| Operation | Requests | p50 ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Find | 17,000 | 11.45 | 19.07 | 25.81 |
+| Suggest | 2,000 | 5.78 | 11.97 | 15.16 |
+| Upsert | 1,000 | 10.98 | 22.46 | 35.64 |
+
+Initial ingestion was slower in this run. Maintaining two index buffers adds work per update. To isolate its cost, repeat both revisions on the same host and measure memory alongside throughput. The [snapshot tests](../tests/test_snapshots.py) separately exercise delayed replication and queued writes.
 
 ## Standalone shard comparison
 

@@ -1,6 +1,6 @@
 # Nexus
 
-[**Try the live demo**](https://arinpaul56-nexus-search.static.hf.space/#search) · [Quick start](#run-locally) · [Architecture](#architecture) · [Dataset](#how-we-built-the-dataset) · [Benchmarks](#benchmarks) · [Deployment](docs/deployment.md)
+[**Try the live demo**](https://arinpaul56-nexus-search.static.hf.space/#search) · [Quick start](#run-locally) · [Architecture](#architecture) · [Dataset](#how-we-built-the-dataset) · [Search quality](#search-quality) · [Benchmarks](#benchmarks) · [Deployment](docs/deployment.md)
 
 Nexus is a distributed search engine written in Python. It ranks documents by keyword relevance and semantic similarity, completes prefixes as you type, and serves queries across replicated shards through a gRPC API.
 
@@ -8,9 +8,9 @@ Nexus is a distributed search engine written in Python. It ranks documents by ke
 
 *The [interactive dashboard](https://arinpaul56-nexus-search.static.hf.space/#overview) measures search latency in your browser. Replica health comes from a recorded Nexus cluster run.*
 
-Two questions drive the design. **How do you compare scores from different shards?** Nexus collects global term statistics before ranking. **How do you keep serving reads when a replica falls behind?** The managed gateway tracks which journal entries each replica has applied and routes reads to current copies.
+Two questions drive the design. **How do you compare scores from different shards?** Nexus collects global term statistics before ranking. **How do you keep serving reads when a replica falls behind?** The managed gateway pins each query to the latest position available across all shard groups. Readers can keep using that snapshot while a newer write replicates.
 
-In a [recorded local benchmark](benchmarks/replicated-load.json), Nexus sustained **1,829 mixed operations/s** with **22.35 ms p95 lexical search latency** across 100,000 synthetic documents and 24 clients. The [benchmark section](#benchmarks) describes the workload and its limits.
+In a [local snapshot-read benchmark](benchmarks/snapshot-load.json), Nexus sustained **2,067 mixed operations/s** with **19.07 ms p95 lexical search latency** across 100,000 synthetic documents and 24 clients. The [benchmark section](#benchmarks) describes the workload and its limits.
 
 ## Choose a way to explore Nexus
 
@@ -76,7 +76,7 @@ flowchart LR
     end
 ```
 
-A **shard** owns a subset of document IDs. A **replica** holds a copy of that subset. The [managed layout](deploy/layout.json) has two groups with two replicas each. A query needs one current response from each group. Counting both copies would double the collection statistics and duplicate results.
+A **shard** owns a subset of document IDs. A **replica** holds a copy of that subset. The [managed layout](deploy/layout.json) has two groups with two replicas each. A query needs one response from each group at the same published journal position. Counting both copies would double the collection statistics and duplicate results.
 
 Standalone mode uses one server per shard and omits the gateway journal and replication workers. Both modes expose the same [Protobuf contract](nexus/api.proto).
 
@@ -192,7 +192,7 @@ The diagram uses the original two documents before replacement. A shard looking 
 
 Each shard returns at most *k* results. A document outside its local top *k* already has *k* documents ahead of it, so it cannot enter the global top *k* under the same ordering. The coordinator merges by descending score, then ascending ID. Approximate vector retrieval can still omit a candidate before scoring.
 
-The coordinator shares a three-second budget across downstream calls, subject to the client's deadline. It checks a write counter between rounds and after ranking. If the counter changes, it retries up to three total attempts. A missing partition causes an error so clients can distinguish an incomplete search from an empty result.
+The coordinator shares a three-second budget across downstream calls, subject to the client's deadline. In standalone mode, it checks a write counter between rounds and after ranking. If the counter changes, it retries up to three total attempts. A missing partition causes an error so clients can distinguish an incomplete search from an empty result.
 
 ### BM25 and hybrid scoring
 
@@ -231,8 +231,14 @@ The [managed gateway](nexus/managed.py) uses rendezvous hashing to choose the gr
 | A client writes a document | The gateway appends it to a SQLite journal. Workers read ordered batches of up to eight events. Each replica receives the documents its group owns and advances its journal position even for an empty batch. |
 | A replica applies a batch | [Replica.Apply](nexus/replica.py) rejects gaps and mismatched streams. One transaction stores the documents and position. The replica blocks reads if rebuilding the in-memory state fails. |
 | The gateway acknowledges a write | At least one matching-model replica in every group has reached the write position. A timeout can occur after the durable journal commit, so the write can still appear later. |
-| A replica fails | The gateway can retry a read on a current secondary. Replicas check the requested stream and position. If a group has no current copy, a complete read cannot proceed. |
+| A replica fails | The gateway can retry on a secondary that holds the pinned position. Each replica checks both stream and position. If any group loses every copy of that snapshot, the query fails. |
 | The layout changes | New groups replay the journal while the active layout serves requests. The gateway switches after every candidate replica reaches the current position with the expected model. |
+
+### What happens during a slow write?
+
+Suppose both groups can serve position 41. The gateway journals a replacement at 42. East finishes first and keeps both versions. While west is catching up, new searches and completions still read 41 from both groups. When one compatible replica in each group reaches 42, the gateway publishes 42 and acknowledges the replacement. A search that started at 41 finishes there, even if publication happened between `Describe` and `Rank`.
+
+Each replica maintains two in-memory index buffers. A slow reader can delay reuse of its older buffer and therefore the next write acknowledgment. The gateway continues admitting searches at the published position. See the [locking and recovery details](docs/replication.md) and [concurrency tests](tests/test_snapshots.py).
 
 Standalone placement depends on the order and number of shard addresses. Changing either requires reindexing. See [managed migration](docs/replication.md) and [verified journal backups](docs/deployment.md#journal-backups) for operational procedures.
 
@@ -279,6 +285,26 @@ This regenerates Protobuf bindings, runs pytest, and checks lint and formatting 
 
 [GitHub Actions](.github/workflows/check.yaml) also builds and exercises the containers, exports the static catalog, and checks the browser search implementation.
 
+## Search quality
+
+We labeled [24 queries](benchmarks/judgments.json) against the [18 example documents](dashboard/cluster.py). Each query has one or two relevant IDs. The set includes exact terms, paraphrases and mixed queries. All three modes rank the same collection using the [Python ranker](nexus/index.py) and exhaustive retrieval. This isolates ranking from approximate neighbor selection.
+
+| Mode | Semantic weight | Recall@3 | nDCG@3 |
+| --- | ---: | ---: | ---: |
+| BM25 | 0 | 0.7708 | 0.7547 |
+| MiniLM cosine | 1 | 1.0000 | 0.9967 |
+| Hybrid | 0.6 | 0.9792 | 0.9224 |
+
+Recall@3 is the fraction of labeled relevant documents present in the first three hits. With binary labels, nDCG@3 gives more credit for an earlier hit and divides by the ideal score. The table averages each metric across queries.
+
+**MiniLM ranked best on this small set.** For `flat tire on my bike`, BM25 retrieved a car maintenance guide because it contains `tire`. MiniLM ranked the bicycle repair guide first. Hybrid placed it second, earning full recall but only 0.631 nDCG. These project-authored labels are a diagnostic sample. They cannot establish the best weight for the 2,048-document browser catalog or a new domain.
+
+After [installing the vector dependencies and model](#interactive-dashboard), reproduce the [per-query results](benchmarks/quality.json) with the [evaluation script](benchmarks/quality.py).
+
+```sh
+.venv/bin/python -m benchmarks.quality
+```
+
 ## Benchmarks
 
 ### Replicated mixed workload
@@ -289,15 +315,17 @@ The [load generator](nexus/load.py) creates a fresh gateway and four replicas. E
 text = f"river district{i % 1000} city{i % 100} bridge item{i}"
 ```
 
-With 100,000 documents, each district appears 100 times. The driver issues district searches, prefix completions, and replacements of existing IDs. The [recorded run](benchmarks/replicated-load.json) used 24 clients and 20,000 requests on plaintext loopback connections. It reported zero errors, 4,523.9 initial inserts/s, and 1,828.8 successful mixed operations/s.
+With 100,000 documents, each district appears 100 times. The driver issues district searches, prefix completions, and replacements of existing IDs. The [original run before snapshot reads](benchmarks/replicated-load.json) used 24 clients and 20,000 requests on plaintext loopback connections. It reported zero errors, 4,523.9 initial inserts/s, and 1,828.8 successful mixed operations/s.
 
 | Operation | Requests | p50 ms | p95 ms | p99 ms |
 | --- | ---: | ---: | ---: | ---: |
 | Lexical search | 17,000 | 11.49 | 22.35 | 43.24 |
 | Autocomplete | 2,000 | 10.18 | 21.17 | 34.40 |
-| Upsert | 1,000 | 10.65 | 19.62 | 31.42 |
+| Upsert | 1,000 | 10.65 | 19.62 | 41.21 |
 
-These measurements exclude cross-host network latency, TLS, and transformer inference. The saved run lacks hardware metadata, so rerun it on the target hardware before using it for capacity planning.
+The [snapshot-read run](benchmarks/snapshot-load.json) completed the same workload with zero reported errors, **2,066.7 operations/s**, **19.07 ms p95 search** and **35.64 ms p99 upsert**. Initial ingestion was slower at **2,591.3 documents/s**. Each replica now maintains two index buffers.
+
+Both runs exclude cross-host network latency, TLS and transformer inference. The original report lacks hardware metadata, so the difference between these single runs cannot establish a speedup. See the [full snapshot results](docs/benchmarking.md#snapshot-reads).
 
 ### Shard count and vector recall
 
@@ -315,4 +343,4 @@ See [benchmark methodology](docs/benchmarking.md) for the experimental condition
 
 ## Operational limits
 
-The managed gateway is a single point of failure. Every replica processes the journal stream, the journal retains historical document bodies, and active indexes must fit in memory. The Compose environments target local evaluation. A multi-host deployment would need gateway recovery or failover, safe journal compaction, certificate rotation, and measured recovery times under host failure.
+The managed gateway is a single point of failure. Every replica processes the journal stream, the journal retains historical document bodies, and both index buffers must fit in memory. The Compose environments target local evaluation. A multi-host deployment would need gateway recovery or failover, safe journal compaction, certificate rotation, and measured recovery times under host failure.

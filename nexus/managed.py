@@ -8,6 +8,8 @@ import re
 import sqlite3
 import threading
 import uuid
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
 
@@ -54,10 +56,23 @@ class Member:
         self.channel = transport.channel(address, tls)
         self.stub = rpc.PartitionStub(self.channel)
         self.pos = -1
+        self.retained = None
         self.model = None
         self.stop = False
         self.thread = threading.Thread(target=self.replay, daemon=True)
         self.lag = metrics.LAG.labels(group.stream, address)
+
+    def serves(self, position):
+        return self.model == self.group.hub.model and position in (
+            self.pos,
+            self.retained,
+        )
+
+    def limit(self):
+        hub = self.group.hub
+        # Catch-up must land on the published boundary before staging the
+        # next round. A recovering member may have missed several batches.
+        return hub.visible if self.pos < hub.visible else hub.target
 
     def replay(self):
         group = self.group
@@ -67,17 +82,17 @@ class Member:
                 if self.stop:
                     return
                 self.lag.set(hub.epoch - self.pos)
-                if self.pos == hub.epoch:
+                if self.pos == self.limit():
                     hub.changed.wait_for(
-                        lambda: self.stop or self.pos != hub.epoch, timeout=1
+                        lambda: self.stop or self.pos != self.limit(), timeout=1
                     )
                     if self.stop:
                         return
                 rows = []
-                if 0 <= self.pos < hub.epoch:
+                if 0 <= self.pos < self.limit():
                     rows = hub.db.execute(
-                        "SELECT seq,id,body FROM events WHERE seq>? ORDER BY seq LIMIT 8",
-                        (self.pos,),
+                        "SELECT seq,id,body FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT 8",
+                        (self.pos, self.limit()),
                     ).fetchall()
             batch = pb.Batch(stream=group.stream)
             if rows:
@@ -92,14 +107,24 @@ class Member:
                     if reply.position > hub.epoch:
                         raise ValueError("replica ahead of journal")
                     self.model = reply.model
-                    if self.pos != reply.position:
-                        self.pos = reply.position
-                        hub.changed.notify_all()
+                    self.pos = reply.position
+                    self.retained = (
+                        reply.retained if reply.HasField("retained") else None
+                    )
+                    hub.advance()
+                    hub.changed.notify_all()
             except (grpc.RpcError, ValueError) as exc:
                 with hub.changed:
                     if self.pos != -1:
                         LOG.warning("replica unavailable %s: %s", group.stream, exc)
-                    self.pos = -1
+                    # A slow Apply does not invalidate the last known readable
+                    # buffer. Reads still have to pass the replica's exact fence.
+                    if (
+                        not isinstance(exc, grpc.RpcError)
+                        or exc.code() != grpc.StatusCode.DEADLINE_EXCEEDED
+                    ):
+                        self.pos = -1
+                        self.retained = None
                     if not self.stop:
                         hub.changed.wait(timeout=0.25)
 
@@ -114,13 +139,10 @@ class Group:
         self.stream = f"{hub.identity}/{spec['generation']}/{layout}/{name}"
         self.members = [Member(self, addr, hub.tls) for addr in spec["groups"][name]]
 
-    def read(self, method, request, timeout):
+    def read(self, method, request, timeout, pos):
         end = monotonic() + timeout
         with self.hub.changed:
-            pos = self.hub.epoch
-            ready = [
-                m for m in self.members if m.pos == pos and m.model == self.hub.model
-            ]
+            ready = [m for m in self.members if m.serves(pos)]
         if not ready:
             raise Behind()
         meta = (("nexus-stream", self.stream), ("nexus-position", str(pos)))
@@ -139,14 +161,20 @@ class Group:
                 ) or i + 1 == len(ready):
                     raise
 
+
+@dataclass(frozen=True)
+class PinnedGroup:
+    group: Group
+    position: int
+
     def Describe(self, request, timeout):
-        return self.read("Describe", request, timeout)
+        return self.group.read("Describe", request, timeout, self.position)
 
     def Rank(self, request, timeout):
-        return self.read("Rank", request, timeout)
+        return self.group.read("Rank", request, timeout, self.position)
 
     def Prefix(self, request, timeout):
-        return self.read("Prefix", request, timeout)
+        return self.group.read("Prefix", request, timeout, self.position)
 
 
 class Behind(Exception):
@@ -158,6 +186,9 @@ def members(groups):
 
 
 class Managed(Coordinator):
+    # Reserve capacity for reads even if slow replication ties up writers.
+    rpc_workers = 48
+
     def __init__(self, journal, config, tls=None):
         spec = topology(config)
         self.config, self.tls = config, tls
@@ -191,7 +222,16 @@ class Managed(Coordinator):
         ).fetchone()[0]
         self.pending = None
         self.retired = []
-        self.readers = self.waiting_writers = 0
+        # On restart, first recover the durable head. An older in-memory
+        # snapshot may no longer exist on a restarted replica.
+        self.visible = self.target = self.epoch
+        self.pins = Counter()
+        self.write_slots = threading.BoundedSemaphore(32)
+        self.append_lock = threading.Lock()
+        # Keep journal fsync and the queue of appending writers outside the
+        # condition used to pin reads. WAL permits a separate replay connection.
+        self.writer = sqlite3.connect(journal, check_same_thread=False)
+        self.writer.execute("PRAGMA synchronous=FULL")
         self.shards = self.launch(self.spec)
         try:
             self.reload()
@@ -225,8 +265,9 @@ class Managed(Coordinator):
     def tick(self):
         with self.changed:
             metrics.READY.set(int(bool(self.ready())))
+            metrics.SNAPSHOT_LAG.set(self.epoch - self.visible)
             draining = []
-            if not self.readers and self.retired:
+            if not self.pins and self.retired:
                 draining, self.retired = self.retired, []
         if draining:
             self.shutdown_groups(draining)
@@ -253,41 +294,57 @@ class Managed(Coordinator):
                 self.db.execute("UPDATE state SET active=?", (json.dumps(spec),))
             self.retired.extend(self.shards)
             self.spec, self.shards, self.pending = spec, groups, None
+            self.visible = self.target = self.epoch
+            self.changed.notify_all()
             metrics.CUTOVERS.inc()
             LOG.info("active generation %s", spec["generation"])
 
+    def advance(self):
+        """Called under changed. Never overwrite a pinned previous index."""
+        if self.target > self.visible and all(
+            any(m.pos == self.target and m.model == self.model for m in group.members)
+            for group in self.shards
+        ):
+            self.visible = self.target
+        if self.visible == self.target and not any(
+            pos < self.visible for pos in self.pins
+        ):
+            self.target = min(self.epoch, self.visible + 8)
+
     def ready(self):
         return self.model and all(
-            any(m.pos == self.epoch and m.model == self.model for m in group.members)
-            for group in self.shards
+            any(m.serves(self.visible) for m in group.members) for group in self.shards
         )
 
     def Upsert(self, doc, ctx):
         validate(ctx, doc)
         end = monotonic() + min(ctx.time_remaining(), 4)
-        with self.changed:
+        if not self.write_slots.acquire(blocking=False):
+            ctx.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, "too many pending writes")
+        try:
+            return self.append_and_wait(doc, ctx, end)
+        finally:
+            self.write_slots.release()
+
+    def append_and_wait(self, doc, ctx, end):
+        # Serialize commit and head announcement together, but release the
+        # append lock before waiting for replication.
+        with self.append_lock:
             if not self.model:
                 ctx.abort(grpc.StatusCode.UNAVAILABLE, "initializing replicas")
-            self.waiting_writers += 1
-            try:
-                if not self.changed.wait_for(
-                    lambda: not self.readers, max(0, end - monotonic())
-                ):
-                    ctx.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "waiting for readers")
-            finally:
-                self.waiting_writers -= 1
-                self.changed.notify_all()
-            with self.db:
-                cursor = self.db.execute(
+            if monotonic() >= end:
+                ctx.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "waiting for journal")
+            with self.writer:
+                cursor = self.writer.execute(
                     "INSERT INTO events(id,body) VALUES(?,?)", (doc.id, doc.text)
                 )
-            self.epoch = cursor.lastrowid
-            position = self.epoch
-            self.changed.notify_all()
-            while not all(
-                any(m.pos >= position and m.model == self.model for m in group.members)
-                for group in self.shards
-            ):
+            position = cursor.lastrowid
+            with self.changed:
+                self.epoch = position
+                self.advance()
+                self.changed.notify_all()
+        with self.changed:
+            while self.visible < position:
                 left = end - monotonic()
                 if left <= 0:
                     ctx.abort(
@@ -297,32 +354,38 @@ class Managed(Coordinator):
                 self.changed.wait(left)
         return pb.Ack()
 
-    def read(self, operation, query, ctx):
+    def read(self, query, ctx, *, search):
         with self.changed:
             if not self.changed.wait_for(
-                lambda: not self.waiting_writers and self.ready(),
-                timeout=min(2, ctx.time_remaining()),
+                self.ready, timeout=min(2, ctx.time_remaining())
             ):
-                ctx.abort(grpc.StatusCode.UNAVAILABLE, "waiting for current replicas")
-            self.readers += 1
+                ctx.abort(grpc.StatusCode.UNAVAILABLE, "waiting for readable replicas")
+            position = self.visible
+            groups = [PinnedGroup(g, position) for g in self.shards]
+            self.pins[position] += 1
+
+        def call(ctx, method, req, end):
+            return self.call(ctx, method, req, end, groups)
+
         try:
-            return operation(query, ctx)
+            if search:
+                return self.find(query, ctx, call, pinned=True)
+            return self.suggest(query, ctx, call)
+        except Behind:
+            ctx.abort(grpc.StatusCode.UNAVAILABLE, "no replica for the pinned position")
         finally:
             with self.changed:
-                self.readers -= 1
-                self.changed.notify_all()
+                self.pins[position] -= 1
+                if not self.pins[position]:
+                    del self.pins[position]
+                    self.advance()
+                    self.changed.notify_all()
 
     def Find(self, q, ctx):
-        return self.read(super().Find, q, ctx)
+        return self.read(q, ctx, search=True)
 
     def Suggest(self, q, ctx):
-        return self.read(super().Suggest, q, ctx)
-
-    def call(self, ctx, method, req, end, shards=None):
-        try:
-            return super().call(ctx, method, req, end, shards)
-        except Behind:
-            ctx.abort(grpc.StatusCode.UNAVAILABLE, "no current replica for a partition")
+        return self.read(q, ctx, search=False)
 
     def shutdown_groups(self, groups):
         with self.changed:
@@ -339,5 +402,6 @@ class Managed(Coordinator):
         self.shutdown_groups(
             self.shards + self.retired + (self.pending[1] if self.pending else [])
         )
+        self.writer.close()
         self.db.close()
         self.guard.close()
