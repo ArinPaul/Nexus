@@ -5,7 +5,7 @@ import json
 import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from time import perf_counter
 
@@ -17,10 +17,14 @@ from nexus import api_pb2_grpc as rpc
 from nexus.bench import start
 
 
-def run(docs, requests, clients):
+@contextmanager
+def cluster(clients, *replica_args):
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         groups = {
-            g: [start(stack, "--replica", f"{tmp}/{g}{i}.db") for i in range(2)]
+            g: [
+                start(stack, "--replica", f"{tmp}/{g}{i}.db", *replica_args)
+                for i in range(2)
+            ]
             for g in ("east", "west")
         }
         config = Path(tmp) / "layout.json"
@@ -32,6 +36,12 @@ def run(docs, requests, clients):
         api = rpc.SearchStub(channel)
         api.Find(pb.Query(text="warmup", k=1), timeout=5)
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=clients))
+
+        yield api, pool
+
+
+def run(docs, requests, clients):
+    with cluster(clients) as (api, pool):
 
         def write(i):
             api.Upsert(

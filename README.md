@@ -10,7 +10,7 @@ Nexus is a distributed search engine written in Python. It ranks documents by ke
 
 Two questions drive the design. **How do you compare scores from different shards?** Nexus collects global term statistics before ranking. **How do you keep serving reads when a replica falls behind?** The managed gateway pins each query to the latest position available across all shard groups. Readers can keep using that snapshot while a newer write replicates.
 
-In a [local snapshot-read benchmark](benchmarks/snapshot-load.json), Nexus sustained **2,067 mixed operations/s** with **19.07 ms p95 lexical search latency** across 100,000 synthetic documents and 24 clients. The [benchmark section](#benchmarks) describes the workload and its limits.
+On [BEIR SciFact](#search-quality), the tuned hybrid reached **0.7114 nDCG@10** across 300 held-out queries, compared with **0.6617 for BM25** and **0.6451 for MiniLM**. The [load measurements](#benchmarks) separate selective lookups, common terms and live MiniLM inference.
 
 ## Choose a way to explore Nexus
 
@@ -198,6 +198,8 @@ BM25 rewards rare terms, discounts repeated occurrences and accounts for documen
 
 At weight zero the engine skips embeddings. A positive weight blends a bounded lexical score with cosine similarity, so a document can rank without sharing a query term. The [ranking guide](docs/search-ranking.md) covers the formulas, model choices and FAISS candidate selection.
 
+[Shard ranking](nexus/server.py) runs query encoding outside the index lock. After inference, the shard [rechecks the pinned snapshot](docs/replication.md#query-encoding-during-replay) before scoring.
+
 ### Semantic retrieval and autocomplete
 
 The default model learns associations from the bundled corpus. MiniLM adds pretrained embeddings for broader coverage. Autocomplete uses the indexed vocabulary independently of the model. Each shard walks its trie in lexical order and returns up to *k* completions. The coordinator merges the lists and removes duplicates.
@@ -251,6 +253,24 @@ This regenerates Protobuf bindings, runs pytest, and checks lint and formatting 
 
 ## Search quality
 
+### BEIR SciFact
+
+The [public SciFact collection](https://github.com/beir-cellar/beir/wiki/Datasets-available) contains 5,183 documents. We selected fusion parameters by nDCG@10 on 807 training queries after excluding two normalized text overlaps with the test set. The table reports all 300 held-out test queries. Higher scores are better.
+
+| Ranker | Recall@10 | nDCG@10 |
+| --- | ---: | ---: |
+| BM25 | 0.7909 | 0.6617 |
+| MiniLM | 0.7833 | 0.6451 |
+| Linear hybrid, weight 0.6 | 0.8256 | 0.6792 |
+| Linear hybrid, tuned weight 0.2 | 0.8382 | 0.7114 |
+| Reciprocal rank fusion, equal weights, constant 1 | 0.8460 | 0.7060 |
+
+The tuned linear blend ranked relevant documents earliest on average. Reciprocal rank fusion recovered the largest fraction of relevant documents in the first ten hits. It combines ranks from two top-100 lists and is an offline experiment. The gRPC API already supports the tuned linear setting through `semantic_weight=0.2`. The browser demo keeps its existing weight.
+
+[Reproduce the experiment](docs/benchmarking.md#scifact-retrieval) · [Training grid and test results](benchmarks/scifact.json) · [Evaluator](benchmarks/scifact.py)
+
+### Small diagnostic set
+
 We labeled [24 queries](benchmarks/judgments.json) against the [18 example documents](dashboard/cluster.py). Each query has one or two relevant IDs. The set includes exact terms, paraphrases and mixed queries. All three modes rank the same collection using the [Python ranker](nexus/index.py) and exhaustive retrieval. This isolates ranking from approximate neighbor selection.
 
 | Mode | Semantic weight | Recall@3 | nDCG@3 |
@@ -271,9 +291,26 @@ After [installing the vector dependencies and model](docs/search-ranking.md#mini
 
 ## Benchmarks
 
+### Search latency by workload
+
+One gateway and four replicas served 24 clients over plaintext loopback on an Apple M4. Each request retrieved ten results. The synthetic phases used 100,000 documents. The SciFact phases used 5,183 documents and live MiniLM query inference for both hybrid weights.
+
+| Find workload | Requests | Searches/s | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| District, 0.1% match | 1,000 | 2,073.7 | 16.52 | 18.99 |
+| City, 1% match | 1,000 | 1,807.6 | 19.60 | 23.42 |
+| River, 100% match | 1,000 | 63.8 | 423.60 | 454.52 |
+| SciFact BM25 | 300 | 619.1 | 45.27 | 48.43 |
+| SciFact hybrid, weight 0.6 | 300 | 265.8 | 108.01 | 114.64 |
+| SciFact hybrid, weight 0.2 | 300 | 265.6 | 109.71 | 113.84 |
+
+All 3,900 searches succeeded. The shared term forces BM25 to score every document. Moving query encoding outside the shard lock still leaves posting traversal and scoring serialized on each replica. On SciFact, the tuned hybrid improved nDCG@10 over BM25 by 0.0497 at about 2.4× the p95 latency. These single runs exclude cross-host latency and TLS.
+
+[Reproduce the load profiles](docs/benchmarking.md#read-only-load-profiles) · [Raw timings](benchmarks/profiles.json)
+
 ### Replicated mixed workload
 
-A gateway and four replicas served 20,000 requests from 24 clients over plaintext loopback against 100,000 synthetic documents. Both runs reported zero errors. Latencies are in milliseconds.
+A gateway and four replicas served 20,000 requests from 24 clients over plaintext loopback against 100,000 synthetic documents. Find targeted a single district matching 0.1% of documents. Both historical runs reported zero errors. Latencies are in milliseconds.
 
 | Run | Mixed ops/s | Initial docs/s | Search p95 | Upsert p99 |
 | --- | ---: | ---: | ---: | ---: |

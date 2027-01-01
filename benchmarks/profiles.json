@@ -1,0 +1,80 @@
+{
+  "machine": "arm64",
+  "system": "Darwin",
+  "python": "3.13.9",
+  "clients": 24,
+  "k": 10,
+  "synthetic_docs": 100000,
+  "scifact_docs": 5183,
+  "model": "minilm-mean-256:1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+  "profiles": {
+    "district": {
+      "weight": 0,
+      "requests": 1000,
+      "successes": 1000,
+      "errors": {},
+      "elapsed_s": 0.4822,
+      "successful_per_s": 2073.7,
+      "p50_ms": 11.12,
+      "p95_ms": 16.52,
+      "p99_ms": 18.99
+    },
+    "city": {
+      "weight": 0,
+      "requests": 1000,
+      "successes": 1000,
+      "errors": {},
+      "elapsed_s": 0.5532,
+      "successful_per_s": 1807.6,
+      "p50_ms": 12.49,
+      "p95_ms": 19.6,
+      "p99_ms": 23.42
+    },
+    "river": {
+      "weight": 0,
+      "requests": 1000,
+      "successes": 1000,
+      "errors": {},
+      "elapsed_s": 15.6755,
+      "successful_per_s": 63.8,
+      "p50_ms": 369.18,
+      "p95_ms": 423.6,
+      "p99_ms": 454.52
+    },
+    "scifact_bm25": {
+      "weight": 0,
+      "requests": 300,
+      "successes": 300,
+      "errors": {},
+      "elapsed_s": 0.4846,
+      "successful_per_s": 619.1,
+      "p50_ms": 38.1,
+      "p95_ms": 45.27,
+      "p99_ms": 48.43
+    },
+    "scifact_hybrid": {
+      "weight": 0.6,
+      "requests": 300,
+      "successes": 300,
+      "errors": {},
+      "elapsed_s": 1.1286,
+      "successful_per_s": 265.8,
+      "p50_ms": 88.25,
+      "p95_ms": 108.01,
+      "p99_ms": 114.64
+    },
+    "scifact_tuned": {
+      "weight": 0.2,
+      "requests": 300,
+      "successes": 300,
+      "errors": {},
+      "elapsed_s": 1.1294,
+      "successful_per_s": 265.6,
+      "p50_ms": 89.28,
+      "p95_ms": 109.71,
+      "p99_ms": 113.84
+    }
+  },
+  "synthetic_setup_retries": 0,
+  "scifact_setup_retries": 0
+}

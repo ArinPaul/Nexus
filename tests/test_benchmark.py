@@ -68,3 +68,25 @@ def test_quality_report_is_reproducible():
     saved = json.loads(Path("benchmarks/quality.json").read_text())
     assert saved.pop("minilm_revision") == REVISION
     assert evaluate(MiniLM("data/minilm")) == saved
+
+
+def test_search_profiles_match_saved_report():
+    import json
+    from pathlib import Path
+
+    report = json.loads(Path("benchmarks/profiles.json").read_text())
+    readme = Path("README.md").read_text()
+    for label, key in (
+        ("District, 0.1% match", "district"),
+        ("City, 1% match", "city"),
+        ("River, 100% match", "river"),
+        ("SciFact BM25", "scifact_bm25"),
+        ("SciFact hybrid, weight 0.6", "scifact_hybrid"),
+        ("SciFact hybrid, weight 0.2", "scifact_tuned"),
+    ):
+        row = report["profiles"][key]
+        assert row["successes"] == row["requests"]
+        assert (
+            f"| {label} | {row['requests']:,} | {row['successful_per_s']:,.1f} | "
+            f"{row['p95_ms']:.2f} | {row['p99_ms']:.2f} |"
+        ) in readme

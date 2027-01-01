@@ -64,3 +64,42 @@ The [evaluator](../nexus/ann_eval.py) compares approximate retrieval against exa
 | [efSearch 384](../benchmarks/ann.json) | 0.964 | 2.267 |
 
 The larger search budget recovered more exact neighbors at higher latency. This measures index approximation. For the separate relevance evaluation, see [labeled queries and reproduction steps](../README.md#search-quality).
+
+## SciFact retrieval
+
+The [BEIR dataset catalog](https://github.com/beir-cellar/beir/wiki/Datasets-available) links to the SciFact archive. Install [MiniLM](search-ranking.md#minilm-and-faiss), then run from the repository root.
+
+```sh
+mkdir -p data
+curl -fL https://public.ukp.informatik.tu-darmstadt.de/thakur/BEIR/datasets/scifact.zip -o data/scifact.zip
+.venv/bin/python -m benchmarks.scifact > data/scifact-results.json
+```
+
+The [evaluator](../benchmarks/scifact.py) verifies the archive's SHA-256 against the recorded download. It joins each title and abstract with a space. BM25 sees all tokens. The pinned MiniLM encoder truncates at 256 model tokens. Local vector caches are keyed by model version and ordered input text. Only [aggregate results](../benchmarks/scifact.json) are committed.
+
+Each query runs against the complete 5,183-document index without ANN pruning. The evaluator uses the service's scoring code with precomputed query vectors. It computes binary Recall@10 and nDCG@10 per query, then averages over query IDs. A positive judgment marks a relevant document. Unjudged hits receive zero credit.
+
+### Selection protocol
+
+1. Keep all 300 official test queries. Exclude two of the 809 train queries whose case-folded token sequences also occur in test. This removes exact normalized overlaps. Paraphrases and shared documents may still exist across splits.
+2. On the remaining 807 train queries, evaluate linear semantic weights 0.2, 0.4, 0.6 and 0.8. For weighted reciprocal rank fusion (RRF), combine the top 100 from BM25 and MiniLM using constants 1, 10, 30 and 60 with semantic weights 0.25, 0.5 and 0.75.
+3. Select each family's highest mean training nDCG@10, taking the first grid point on ties. Freeze both choices before scoring the test split. Also report standalone BM25, MiniLM and the original 0.6 blend.
+
+RRF sums `(1-w)/(c + lexical_rank)` and `w/(c + semantic_rank)` using ranks starting at one. A document missing from either list contributes zero for that list. Equal scores sort by ascending document ID. Linear fusion scores the entire collection, so candidate depth is part of the comparison.
+
+This is supervised parameter selection on SciFact. The model weights stay fixed. Results describe one dataset and do not establish statistical significance or transfer to the browser catalog.
+
+## Read-only load profiles
+
+After downloading SciFact and installing the vector model as above, run the [profile driver](../benchmarks/profiles.py).
+
+```sh
+.venv/bin/python -m benchmarks.profiles > data/profiles.json
+```
+
+The [recorded run](../benchmarks/profiles.json) used an Apple M4, macOS arm64 and CPython 3.13.9. Each disposable cluster used one gateway, two groups of two replicas and plaintext gRPC on loopback. After ingestion, 24 closed-loop clients issued Find requests with k = 10. The client measures elapsed RPC time, excluding time waiting in its executor queue. Percentiles include successful responses only. The driver counts empty responses and RPC errors separately and exits nonzero on query failures.
+
+- **Term frequency across documents.** The first cluster uses the 100,000 synthetic documents described above. Each phase issues 1,000 lexical searches. The driver cycles through 1,000 district tokens, then 100 city tokens, then repeats the shared word `river`. All documents have equal length and each matched token occurs once. Both posting length and query repetition vary.
+- **Live inference.** A fresh cluster indexes 5,183 SciFact titles and abstracts with MiniLM. Each phase replays the same 300 distinct test queries once in file order. The phases use BM25, then linear fusion at 0.6, then 0.2. Each participating replica has its own 256-entry query cache. The driver leaves caches intact between phases. Both hybrid configurations score all vectors without FAISS or the evaluator's precomputed query embeddings.
+
+These are single fixed-order runs. The mixed workload includes writes and completions, while these profiles only measure searches. A comparison across corpora also changes text length, vocabulary and collection size. Use the within-corpus comparisons for interpreting latency. Setup uses bounded batches and retries an identical document at most twice after deadline expiry. The measurement client never retries a search.
