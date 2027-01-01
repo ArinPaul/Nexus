@@ -136,7 +136,7 @@ print("First API excerpt", docs[18])
 PY
 ```
 
-The catalog should contain 2,048 unique IDs. In the published export, rendezvous hashing assigned **963 documents to east** and **1,085 to west**. Each group has two copies, but the catalog counts each document once. The [deployment guide](docs/spaces.md) explains how to preview the static bundle. The [Python license](https://arinpaul56-nexus-search.static.hf.space/python-license.txt) accompanies the excerpts.
+The catalog should contain 2,048 unique IDs. In the published export, rendezvous hashing assigned **963 documents to east** and **1,085 to west**. Each group has two copies, but the catalog counts each document once. The [Python license](https://arinpaul56-nexus-search.static.hf.space/python-license.txt) accompanies the excerpts.
 
 The default CLI uses a separate [12-line training corpus](corpus.txt) to learn associations between words. It starts with an empty document store on first launch. The performance experiments use [separate synthetic datasets](#benchmarks).
 
@@ -190,49 +190,21 @@ sequenceDiagram
 
 The diagram uses the original two documents before replacement. A shard looking only at its own data would see `car` in every local document. Across the collection it occurs in half the documents. The first round gives both shards the same view of term rarity and average document length. The coordinator also checks that their model versions agree.
 
-Each shard returns at most *k* results. A document outside its local top *k* already has *k* documents ahead of it, so it cannot enter the global top *k* under the same ordering. The coordinator merges by descending score, then ascending ID. Approximate vector retrieval can still omit a candidate before scoring.
-
-The coordinator shares a three-second budget across downstream calls, subject to the client's deadline. In standalone mode, it checks a write counter between rounds and after ranking. If the counter changes, it retries up to three total attempts. A missing partition causes an error so clients can distinguish an incomplete search from an empty result.
+The coordinator merges shard results by descending score and breaks ties by ascending document ID. The [request flow guide](docs/architecture.md#read-path) explains why local top *k* is sufficient and how the coordinator handles concurrent writes.
 
 ### BM25 and hybrid scoring
 
-[The ranker](nexus/index.py) visits each distinct query term once. For a term appearing `tf` times in a document of length `L`, it computes the following contribution.
+BM25 rewards rare terms, discounts repeated occurrences and accounts for document length. In the quick start, `car` occurs once in one of two equal-length documents. Its term frequency factor is 1, so its score is `ln(2) ≈ 0.6931`.
 
-```text
-idf = ln(1 + (N - df + 0.5) / (df + 0.5))
-term_score = idf × tf × (k1 + 1) / (tf + k1 × (1 - b + b × L / avgL))
-```
-
-`N` counts documents, `df` counts documents containing the term, and `avgL` is the mean document length. Nexus sums contributions with `k1 = 1.2` and `b = 0.75`. Repeated occurrences have diminishing returns, and length normalization accounts for longer documents having more chances to match.
-
-For `car` in the quick start, `N = 2`, `df = 1`, `tf = 1`, and `L = avgL = 3`. The frequency factor equals 1, leaving `ln(2) ≈ 0.6931`.
-
-At semantic weight zero, the engine returns raw BM25. For a positive weight `w`, it bounds the lexical component and clips negative cosine values.
-
-```text
-score = (1 - w) × BM25 / (1 + BM25) + w × max(0, cosine)
-```
-
-A document with no matching terms can still rank through cosine similarity. Compare result ordering across modes because their score scales differ.
+At weight zero the engine skips embeddings. A positive weight blends a bounded lexical score with cosine similarity, so a document can rank without sharing a query term. The [ranking guide](docs/search-ranking.md) covers the formulas, model choices and FAISS candidate selection.
 
 ### Semantic retrieval and autocomplete
 
-- **Offline model.** [NumPy-based latent semantic analysis](nexus/model.py) builds a TF-IDF matrix and uses singular value decomposition to project words into three dimensions. Queries entirely outside the training vocabulary receive no semantic signal.
-- **MiniLM.** [ONNX Runtime](nexus/vectors.py) encodes up to 256 tokens, averages the non-padding token representations, and normalizes the 384-dimensional vector. Each encoder caches up to 256 query vectors.
-- **FAISS HNSW.** With approximate search enabled, each shard requests up to `max(64, 4 × k)` vector candidates, unions them with lexical matches, then rescores the set. Replacements leave stale graph rows. Nexus filters those rows and periodically rebuilds the graph. See the [ranking guide](docs/search-ranking.md).
-- **Trie autocomplete.** Each shard walks the prefix, visits child branches in lexical order, and stops at *k* terms. The coordinator deduplicates and sorts the shard responses before applying the final limit.
+The default model learns associations from the bundled corpus. MiniLM adds pretrained embeddings for broader coverage. Autocomplete uses the indexed vocabulary independently of the model. Each shard walks its trie in lexical order and returns up to *k* completions. The coordinator merges the lists and removes duplicates.
 
 ## Replication, failover, and recovery
 
-The [managed gateway](nexus/managed.py) uses rendezvous hashing to choose the group with the highest hash for each document ID. Group names determine placement, so adding another replica to an existing group preserves ownership.
-
-| Event | Implementation and guarantee |
-| --- | --- |
-| A client writes a document | The gateway appends it to a SQLite journal. Workers read ordered batches of up to eight events. Each replica receives the documents its group owns and advances its journal position even for an empty batch. |
-| A replica applies a batch | [Replica.Apply](nexus/replica.py) rejects gaps and mismatched streams. One transaction stores the documents and position. The replica blocks reads if rebuilding the in-memory state fails. |
-| The gateway acknowledges a write | At least one matching-model replica in every group has reached the write position. A timeout can occur after the durable journal commit, so the write can still appear later. |
-| A replica fails | The gateway can retry on a secondary that holds the pinned position. Each replica checks both stream and position. If any group loses every copy of that snapshot, the query fails. |
-| The layout changes | New groups replay the journal while the active layout serves requests. The gateway switches after every candidate replica reaches the current position with the expected model. |
+The [managed gateway](nexus/managed.py) routes document IDs by rendezvous hashing and journals writes before replication. Acknowledgment requires one compatible replica in every group. A client timeout can leave a durable write pending. If a replica fails, the gateway can retry against another copy of the same snapshot.
 
 ### What happens during a slow write?
 
@@ -240,7 +212,7 @@ Suppose both groups can serve position 41. The gateway journals a replacement at
 
 Each replica maintains two in-memory index buffers. A slow reader can delay reuse of its older buffer and therefore the next write acknowledgment. The gateway continues admitting searches at the published position. See the [locking and recovery details](docs/replication.md) and [concurrency tests](tests/test_snapshots.py).
 
-Standalone placement depends on the order and number of shard addresses. Changing either requires reindexing. See [managed migration](docs/replication.md) and [verified journal backups](docs/deployment.md#journal-backups) for operational procedures.
+See [layout migration](docs/replication.md#change-the-layout) and [verified journal backups](docs/deployment.md#journal-backups) for recovery procedures.
 
 ## API
 
@@ -256,15 +228,7 @@ The [client](nexus/client.py) defaults to `127.0.0.1:50051`. Place `--target` an
 
 After [local setup](#run-locally), run `make dashboard` and open [localhost:8791](http://127.0.0.1:8791/). The dashboard starts its own temporary cluster with the 18 seed documents. Stopping it clears that session's changes.
 
-For MiniLM and FAISS, stop the default dashboard first, then run the following commands with curl available.
-
-```sh
-.venv/bin/python -m pip install -r requirements-vector.txt
-.venv/bin/python -m nexus.vectors
-OMP_NUM_THREADS=1 .venv/bin/python -m dashboard --vectors
-```
-
-In **Cluster**, stop `east-01` and run a workload. Observe the secondary read count, add a document, restart the replica, and watch its lag return to zero. The [dashboard guide](docs/dashboard.md) explains each measurement.
+For MiniLM and FAISS, follow the [vector setup](docs/search-ranking.md#minilm-and-faiss). The [dashboard guide](docs/dashboard.md) covers launch options, session isolation and measurement boundaries.
 
 The managed Compose setup uses [mutual TLS](nexus/transport.py) to authenticate peers. The [gRPC interceptor](nexus/metrics.py) checks writer identities, enforces a process-wide request quota when configured, and records latency by method and status. [Prometheus alerts](deploy/alerts.yml) cover unavailable targets, gateway readiness, replication lag, and slow searches. The [Grafana dashboard](deploy/panels/nexus.json) visualizes these signals.
 
@@ -274,7 +238,7 @@ The managed Compose setup uses [mutual TLS](nexus/transport.py) to authenticate 
 make check
 ```
 
-This regenerates Protobuf bindings, runs pytest, and checks lint and formatting with Ruff. Install the optional vector dependencies and assets above to include transformer and FAISS coverage.
+This regenerates Protobuf bindings, runs pytest, and checks lint and formatting with Ruff. Install the [optional vector dependencies and assets](docs/search-ranking.md#minilm-and-faiss) to include transformer and FAISS coverage.
 
 | What to verify | Tests |
 | --- | --- |
@@ -299,7 +263,7 @@ Recall@3 is the fraction of labeled relevant documents present in the first thre
 
 **MiniLM ranked best on this small set.** For `flat tire on my bike`, BM25 retrieved a car maintenance guide because it contains `tire`. MiniLM ranked the bicycle repair guide first. Hybrid placed it second, earning full recall but only 0.631 nDCG. These project-authored labels are a diagnostic sample. They cannot establish the best weight for the 2,048-document browser catalog or a new domain.
 
-After [installing the vector dependencies and model](#interactive-dashboard), reproduce the [per-query results](benchmarks/quality.json) with the [evaluation script](benchmarks/quality.py).
+After [installing the vector dependencies and model](docs/search-ranking.md#minilm-and-faiss), reproduce the [per-query results](benchmarks/quality.json) with the [evaluation script](benchmarks/quality.py).
 
 ```sh
 .venv/bin/python -m benchmarks.quality
@@ -309,37 +273,18 @@ After [installing the vector dependencies and model](#interactive-dashboard), re
 
 ### Replicated mixed workload
 
-The [load generator](nexus/load.py) creates a fresh gateway and four replicas. Each synthetic document has common words, a district shared by many documents, a city, and a unique item token.
+A gateway and four replicas served 20,000 requests from 24 clients over plaintext loopback against 100,000 synthetic documents. Both runs reported zero errors. Latencies are in milliseconds.
 
-```python
-text = f"river district{i % 1000} city{i % 100} bridge item{i}"
-```
-
-With 100,000 documents, each district appears 100 times. The driver issues district searches, prefix completions, and replacements of existing IDs. The [original run before snapshot reads](benchmarks/replicated-load.json) used 24 clients and 20,000 requests on plaintext loopback connections. It reported zero errors, 4,523.9 initial inserts/s, and 1,828.8 successful mixed operations/s.
-
-| Operation | Requests | p50 ms | p95 ms | p99 ms |
+| Run | Mixed ops/s | Initial docs/s | Search p95 | Upsert p99 |
 | --- | ---: | ---: | ---: | ---: |
-| Lexical search | 17,000 | 11.49 | 22.35 | 43.24 |
-| Autocomplete | 2,000 | 10.18 | 21.17 | 34.40 |
-| Upsert | 1,000 | 10.65 | 19.62 | 41.21 |
+| [Snapshot reads](benchmarks/snapshot-load.json) | 2,066.7 | 2,591.3 | 19.07 | 35.64 |
+| [Original](benchmarks/replicated-load.json) | 1,828.8 | 4,523.9 | 22.35 | 41.21 |
 
-The [snapshot-read run](benchmarks/snapshot-load.json) completed the same workload with zero reported errors, **2,066.7 operations/s**, **19.07 ms p95 search** and **35.64 ms p99 upsert**. Initial ingestion was slower at **2,591.3 documents/s**. Each replica now maintains two index buffers.
+Initial ingestion was slower in the snapshot run. The original report lacks hardware metadata, so these single runs cannot establish a speedup. See [workload generation, reproduction commands and latency percentiles](docs/benchmarking.md).
 
-Both runs exclude cross-host network latency, TLS and transformer inference. The original report lacks hardware metadata, so the difference between these single runs cannot establish a speedup. See the [full snapshot results](docs/benchmarking.md#snapshot-reads).
+### Vector recall
 
-### Shard count and vector recall
-
-The [standalone driver](nexus/bench.py) cycles through three topic phrases and appends a topic bucket and unique item ID. The [repeat runner](benchmarks/repeat.py) alternates one and two shards across five rounds and reports median throughput and latency percentiles.
-
-The [ANN evaluator](nexus/ann_eval.py) uses NumPy seed 42 to generate 10,000 normalized 384-dimensional vectors and 100 separate query vectors. It compares the top ten reranked neighbors from 64 candidates against exhaustive search. Increasing HNSW search effort from [96](benchmarks/ann-ef96.json) to [384](benchmarks/ann.json) raised mean recall@10 from **65.4% to 96.4%** and increased p95 lookup time from **0.369 ms to 2.267 ms**. This measures how closely approximate search reproduces exact neighbors. Human relevance requires judged queries.
-
-```sh
-.venv/bin/python -m nexus.load --docs 100000 --requests 20000 --clients 24
-.venv/bin/python -m benchmarks.repeat --rounds 5 --docs 1000 --requests 600 --clients 4
-.venv/bin/python -m nexus.ann_eval
-```
-
-See [benchmark methodology](docs/benchmarking.md) for the experimental conditions and raw reports.
+Increasing HNSW search effort raised recall@10 from **65.4% to 96.4%** while p95 lookup latency rose from **0.369 ms to 2.267 ms**. The [ANN experiment](docs/benchmarking.md#vector-candidate-recall) measures agreement with exact neighbors. The [labeled query evaluation](#search-quality) measures relevance.
 
 ## Operational limits
 

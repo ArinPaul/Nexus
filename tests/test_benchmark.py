@@ -36,13 +36,16 @@ def test_latency_tables_match_saved_report():
     import json
     from pathlib import Path
 
-    for name, path in (
-        ("replicated-load", "README.md"),
-        ("replicated-load", "docs/benchmarking.md"),
-        ("snapshot-load", "docs/benchmarking.md"),
-    ):
+    readme = Path("README.md").read_text()
+    text = Path("docs/benchmarking.md").read_text()
+    for name in ("replicated-load", "snapshot-load"):
         report = json.loads(Path(f"benchmarks/{name}.json").read_text())
-        text = Path(path).read_text()
+        summary = (
+            f"](benchmarks/{name}.json) | {report['successful_per_s']:,.1f} | "
+            f"{report['ingest_per_s']:,.1f} | {report['find']['p95_ms']:.2f} | "
+            f"{report['upsert']['p99_ms']:.2f} |"
+        )
+        assert summary in readme
         for op in ("find", "suggest", "upsert"):
             row = report[op]
             cells = [f"{row['count']:,}"] + [

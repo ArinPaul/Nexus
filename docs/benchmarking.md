@@ -8,6 +8,14 @@ Run these commands from the repository root after [local setup](../README.md#run
 .venv/bin/python -m nexus.load --docs 100000 --requests 20000 --clients 24
 ```
 
+The generator assigns each document a district, city and unique item token.
+
+```python
+text = f"river district{i % 1000} city{i % 100} bridge item{i}"
+```
+
+At 100,000 documents each district occurs 100 times. Find searches a district, Suggest completes a prefix and Upsert replaces an existing ID.
+
 The [load driver](../nexus/load.py) uses a gateway and four replicas on one machine. It exercises plaintext loopback RPCs with synthetic documents and lexical queries. The [recorded run](../benchmarks/replicated-load.json) ingested 4,523.9 documents/s before the mixed workload. It then completed 1,828.8 successful operations/s with zero reported errors.
 
 | Operation | Requests | p50 ms | p95 ms | p99 ms |
@@ -36,7 +44,7 @@ Initial ingestion was slower in this run. Maintaining two index buffers adds wor
 .venv/bin/python -m benchmarks.repeat --rounds 5 --docs 1000 --requests 600 --clients 4
 ```
 
-The [runner](../benchmarks/repeat.py) alternates one and two shards to reduce ordering bias. It reports medians across rounds for both lexical and hybrid queries. A median of per-run p95 values differs from the p95 of pooled requests.
+The [standalone driver](../nexus/bench.py) cycles through three topic phrases with a topic bucket and unique item ID. The [runner](../benchmarks/repeat.py) alternates one and two shards to reduce ordering bias. It reports medians across rounds for both lexical and hybrid queries. A median of per-run p95 values differs from the p95 of pooled requests.
 
 The historical [baseline](../benchmarks/before.json) and [subsequent run](../benchmarks/after.json) are separate measurements. To compare revisions, run the same workload on each revision with the same environment.
 
@@ -48,11 +56,11 @@ Install the [vector dependencies](search-ranking.md#minilm-and-faiss), then run 
 .venv/bin/python -m nexus.ann_eval
 ```
 
-The [evaluator](../nexus/ann_eval.py) compares approximate retrieval against exact neighbors on 10,000 synthetic 384-dimensional vectors. It uses 100 probes and 64 candidates per probe.
+The [evaluator](../nexus/ann_eval.py) compares approximate retrieval against exact neighbors on 10,000 normalized 384-dimensional vectors generated with NumPy seed 42. It uses 100 separate probes and reranks 64 candidates per probe.
 
 | Search effort | Mean recall@10 | p95 lookup ms |
 | --- | ---: | ---: |
 | [efSearch 96](../benchmarks/ann-ef96.json) | 0.654 | 0.369 |
 | [efSearch 384](../benchmarks/ann.json) | 0.964 | 2.267 |
 
-The larger search budget recovered more exact neighbors at higher latency. This measures index approximation. Assess user-facing relevance separately with judged queries from the target domain.
+The larger search budget recovered more exact neighbors at higher latency. This measures index approximation. For the separate relevance evaluation, see [labeled queries and reproduction steps](../README.md#search-quality).

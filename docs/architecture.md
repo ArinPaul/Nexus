@@ -17,6 +17,6 @@ Changing the standalone shard count or address order can redirect a replacement 
 3. The coordinator sorts by descending score and breaks ties by ascending document ID. A hit outside a shard's top k already has k local hits ahead of it, so it cannot enter the global top k under that ordering. Approximate retrieval can still miss a candidate before ranking.
 4. For autocomplete, shards look up a prefix in their tries. The coordinator merges, deduplicates, and limits the sorted terms.
 
-The coordinator fails incomplete reads when a required partition is unavailable. Standalone mode provides no cross-shard transaction. Managed mode adds a journal position to coordinate replica selection.
+The coordinator fails incomplete reads when a required partition is unavailable. Standalone mode provides no cross-shard transaction. The [coordinator](../nexus/server.py) shares a three-second budget across downstream calls, bounded by the client deadline. Standalone searches check the write counter after collecting statistics and after ranking. A changed counter forces a retry, with at most three attempts. Managed searches [pin one published position](replication.md#snapshot-visibility) across both rounds.
 
 See [sharding tests](../tests/test_sharding.py) and [recovery tests](../tests/test_recovery.py).

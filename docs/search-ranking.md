@@ -21,7 +21,7 @@ score = (1 - w) * bm25 / (1 + bm25) + w * max(0, cosine)
 
 Scores across the two modes use different scales. Compare ranked results on representative queries when tuning w.
 
-The default [LSA model](../nexus/model.py) projects TF-IDF vectors into three dimensions using a decomposition of the [bundled corpus](../corpus.txt). Queries entirely outside its vocabulary get no semantic signal. The small corpus makes the quick start reproducible and limits domain coverage.
+The default [LSA model](../nexus/model.py) projects TF-IDF vectors into three dimensions using singular value decomposition of the [bundled corpus](../corpus.txt). Queries entirely outside its vocabulary get no semantic signal. The small corpus makes the quick start reproducible and limits domain coverage.
 
 ## MiniLM and FAISS
 
@@ -33,6 +33,6 @@ Install the optional runtime and download the pinned model using curl via the as
 make check
 ```
 
-Use `--model-dir data/minilm` on every shard or replica for MiniLM. Add `--ann` for approximate retrieval. The [managed Compose setup](deployment.md) configures the vector services. The [encoder](../nexus/vectors.py) mean-pools and normalizes 384-dimensional embeddings with a 256-token input limit.
+Use `--model-dir data/minilm` on every shard or replica for MiniLM. Add `--ann` for approximate retrieval. The [managed Compose setup](deployment.md) configures the vector services. The [encoder](../nexus/vectors.py) mean-pools and normalizes 384-dimensional embeddings with a 256-token input limit. Each encoder caches up to 256 query vectors.
 
-FAISS HNSW contributes up to max(64, 4k) vector candidates. Nexus unions these with lexical candidates and rescores the resulting set. Replacements leave obsolete rows that are filtered out until a rebuild. Higher search effort trades latency for recall. The [ANN benchmark](benchmarking.md) measures this separately from relevance.
+FAISS HNSW contributes up to max(64, 4k) vector candidates. Nexus unions these with lexical candidates and rescores the resulting set. Replacements leave obsolete rows that are filtered out until a rebuild. Higher search effort trades latency for recall. The [ANN benchmark](benchmarking.md#vector-candidate-recall) measures this separately from relevance.
