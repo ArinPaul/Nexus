@@ -165,3 +165,31 @@ def test_snapshot_fence_rejects_evicted_position(cluster):
             timeout=1,
         )
     assert exc.value.code() == grpc.StatusCode.UNAVAILABLE
+
+
+def test_uncached_query_does_not_block_other_reads(cluster, monkeypatch):
+    hub, api, nodes = cluster
+    entered, release = Event(), Event()
+    primary = nodes[owner("a", nodes)][0]
+    model = primary.index.model
+
+    def delayed(text):
+        entered.set()
+        assert release.wait(6)
+        return model.encode(text.split())
+
+    monkeypatch.setattr(model, "query", delayed, raising=False)
+    pending = api.Find.future(pb.Query(text="car", k=2, semantic_weight=0.6), timeout=5)
+    try:
+        assert entered.wait(2)
+        assert primary.lock.acquire(timeout=0.2)
+        primary.lock.release()
+        assert matches(api, "car") == ["a"]
+        assert list(api.Suggest(pb.Query(text="ca", k=2), timeout=1).terms) == ["car"]
+        # Publish a new buffer while the query still holds its old position.
+        api.Upsert(pb.Document(id="a", text="compiler"), timeout=1)
+        assert hub.visible == 2
+        assert matches(api, "car") == []
+    finally:
+        release.set()
+    assert [hit.id for hit in pending.result(timeout=2).hits] == ["a"]

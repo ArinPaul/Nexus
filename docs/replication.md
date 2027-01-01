@@ -60,3 +60,9 @@ docker compose -f compose.managed.yaml logs --tail 50 gateway
 The gateway replays history into the candidate while the active generation serves traffic. Cutover requires all candidate members at the journal head with the expected model. The gateway persists the new active configuration before draining the old one. Before cutover, restoring the active file and sending SIGHUP cancels staging. After cutover, use another migration for changes.
 
 See the [managed integration tests](../tests/test_managed.py) for failure, migration, and restart scenarios.
+
+## Query encoding during replay
+
+For a semantic query, [Shard.Rank](../nexus/server.py) briefly checks the requested position and captures the encoder under the shard lock. The encoder is shared by the two buffers. Tokenization and query inference run outside the lock. The handler then reacquires it and selects the requested position again. Keeping the first index reference across inference would risk reading a recycled buffer.
+
+Each participating shard encodes its own query. Lexical requests skip the encoder entirely. Postings traversal, vector scoring and top-k selection still hold the lock, so broad queries can queue behind one another. The [concurrency test](../tests/test_snapshots.py) pauses encoding while a replacement publishes and verifies both the old and new results.

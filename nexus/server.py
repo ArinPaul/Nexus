@@ -15,7 +15,7 @@ import grpc
 from nexus import api_pb2 as pb
 from nexus import api_pb2_grpc as rpc
 from nexus import metrics, transport
-from nexus.index import Index, order, prepare
+from nexus.index import Index, order, prepare, query_vector
 from nexus.model import Model
 from nexus.vectors import MiniLM
 
@@ -83,9 +83,19 @@ class Shard(rpc.PartitionServicer):
             return self.read_index(ctx).stats(q.text)
 
     def Rank(self, plan, ctx):
-        validate(ctx, plan.query)
+        q = plan.query
+        terms = validate(ctx, q)
+        vector = None
+        if q.semantic_weight:
+            # Only retain the encoder. Replay can swap the two index buffers
+            # during inference, so check the stream and position again below.
+            with self.lock:
+                model = self.read_index(ctx).model
+            vector = query_vector(model, q, terms)
         with self.lock:
-            return pb.Results(hits=self.read_index(ctx).rank(plan.query, plan.stats))
+            index = self.read_index(ctx)
+            hits = index.rank_prepared(q, plan.stats, terms, vector)
+        return pb.Results(hits=hits)
 
     def Prefix(self, q, ctx):
         with self.lock:

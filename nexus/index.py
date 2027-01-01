@@ -57,6 +57,14 @@ def prepare(text):
     return Counter(terms)
 
 
+def query_vector(model, query, terms):
+    if not query.semantic_weight:
+        return None
+    if hasattr(model, "query"):
+        return model.query(query.text)
+    return model.encode(terms)
+
+
 def order(hit):
     return (-hit.score, hit.id)
 
@@ -115,10 +123,13 @@ class Index:
         )
 
     def rank(self, q, stats):
+        terms = prepare(q.text)
+        return self.rank_prepared(q, stats, terms, query_vector(self.model, q, terms))
+
+    def rank_prepared(self, q, stats, terms, vector):
         scores = defaultdict(float)
         avg = stats.tokens / max(stats.count, 1)
         k1, b = 1.2, 0.75
-        terms = prepare(q.text)
         for term in terms:
             df = stats.df[term]
             idf = math.log1p((stats.count - df + 0.5) / (df + 0.5))
@@ -127,13 +138,6 @@ class Index:
                 scores[key] += idf * tf * (1 + k1) / (tf + k1 * norm)
 
         weight = q.semantic_weight
-        vector = None
-        if weight:
-            vector = (
-                self.model.query(q.text)
-                if hasattr(self.model, "query")
-                else self.model.encode(terms)
-            )
         # A semantic match may have no lexical overlap.
         candidates = self.vectors if weight else scores
         if weight and self.graph is not None:
